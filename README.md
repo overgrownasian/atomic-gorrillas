@@ -7,7 +7,8 @@ A pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5
 - Reactor Row, Fallout Flats, Cryo Harbor, and Gamma City rotate between rounds. Each district has different heights and destructible cover. Lob over cooling stacks, soda cans, ice cargo, and neon banana signs. Impacts bloom into cartoon mushroom clouds.
 - Fly through a cyan **×2** gate to split a shot. Hit a gold **M** crate for a bigger blast or a pink **C** crate for a three-banana throw. Crates load the next throw.
 - Each gorilla starts a level with three hearts. Each banana that hits takes one heart, including bananas from Split and Cluster throws. A gorilla falls when it loses its footing and loses the level if it falls off-screen.
-- Clear three levels in solo play. If the CPU wins a level, Game Over returns you to the menu. Local versus is best of five levels, with the first player to win three taking the match.
+- Earn 100 points per solo level win. The run continues until the CPU wins a level. Enter three initials if you place in the local Top 10. The High Scores board saves on this browser or device.
+- Local versus is best of five levels, with the first player to win three taking the match.
 - Bananas trigger a tight slow-motion close-up when they fly toward a nearby gorilla. You can disable bullet time or mute the arcade sound effects in Settings.
 
 ## Run locally

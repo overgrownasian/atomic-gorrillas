@@ -2,6 +2,7 @@ extends Node2D
 
 const Duel = preload("res://scripts/duel.gd")
 const Arena = preload("res://scripts/arena.gd")
+const HighScores = preload("res://scripts/high_scores.gd")
 const REACTOR := preload("res://assets/reactor.webp")
 const MASCOT := preload("res://assets/mascot.webp")
 const DISPLAY := preload("res://assets/display.ttf")
@@ -26,6 +27,7 @@ const FEATURES := [
 
 var duel := Duel.new()
 var arena := Arena.new()
+var high_scores := HighScores.new()
 var feed := SubViewport.new()
 var screen := Vector2(1200, 820)
 var ui_scale := 1.0
@@ -36,6 +38,11 @@ var stored_aim := Vector2.ZERO
 var starting_district := -1
 var page := "menu"
 var game_over_remaining := GAME_OVER_SECONDS
+var game_over_ready := false
+var qualifying_rank := -1
+var initials: Array[int] = [0, 0, 0]
+var active_initial := 0
+var score_save_failed := false
 var dialog := ""
 var mode := 0
 var difficulty := 1
@@ -65,6 +72,7 @@ func _ready() -> void:
 	feed.add_child(arena)
 	duel.cue.connect(_play)
 	_load_settings()
+	high_scores.load_scores()
 	_build_audio()
 	get_viewport().size_changed.connect(_resize)
 	_resize()
@@ -88,9 +96,13 @@ func _process(delta: float) -> void:
 	if not arena.paused:
 		duel.advance(minf(delta, 0.05))
 	if _show_game_over():
-		game_over_remaining = maxf(0.0, game_over_remaining - minf(delta, 0.05))
-		if game_over_remaining <= 0.0:
-			_action("confirm_home")
+		if not game_over_ready:
+			qualifying_rank = high_scores.qualifying_rank(duel.solo_points())
+			game_over_ready = true
+		if qualifying_rank < 0:
+			game_over_remaining = maxf(0.0, game_over_remaining - minf(delta, 0.05))
+			if game_over_remaining <= 0.0:
+				_action("confirm_home")
 	arena.show_guide = (not arena.pull.is_zero_approx() if arena.holding else manual_aim or keyboard_aim)
 	queue_redraw()
 
@@ -129,9 +141,9 @@ func _header(left: float, width: float) -> void:
 func _menu(left: float, width: float) -> void:
 	var y := 86.0
 	if portrait:
-		var compact_hero := Rect2(left, y, width, clampf(screen.y * 0.33, 227.0, 317.0))
+		var compact_hero := Rect2(left, y, width, clampf(screen.y * 0.30, 210.0, 307.0))
 		_hero(compact_hero)
-		var card := Rect2(left, compact_hero.end.y + 11.0, width, 299.0)
+		var card := Rect2(left, compact_hero.end.y + 11.0, width, 321.0)
 		_menu_card(card)
 		_feature_strip(left, width, card.end.y + 11.0)
 		return
@@ -210,12 +222,12 @@ func _menu_card(rect: Rect2) -> void:
 	else:
 		_label("PASS AND PLAY", Vector2(x, label_y), 9, CYAN, PIXEL)
 		_label("Two players share this screen.", Vector2(x, label_y + 32), 22, CREAM)
-		_label("Take turns launching from opposite rooftops.", Vector2(x, label_y + 57), 16, MUTED)
+		_label("Best of %d levels. First to %d wins." % [Duel.BEST_OF_LEVELS, Duel.LEVELS_TO_WIN],
+			Vector2(x, label_y + 57), 16, MUTED)
 	var launch_h := 51.0 if portrait else 64.0
-	var launch_y := rect.end.y - launch_h - (30.0 if portrait else 36.0)
+	var launch_y := rect.end.y - launch_h - 57.0
 	_launch_button(Rect2(x, launch_y, w, launch_h))
-	var rules := "CLEAR %d LEVELS" % Duel.LEVELS_TO_WIN if mode == 0 else "BEST OF %d LEVELS" % Duel.BEST_OF_LEVELS
-	_center(rules, Vector2(x + w / 2, rect.end.y - 15.0), 8, MUTED, PIXEL)
+	_button("scores", Rect2(x, launch_y + launch_h + 8.0, w, 40.0), "HIGH SCORES", INK, CREAM, 19)
 
 func _launch_button(rect: Rect2) -> void:
 	buttons["play"] = rect
@@ -267,14 +279,15 @@ func _match(left: float, width: float) -> void:
 	var score_size := 21 if portrait else 27
 	var pink_at := Vector2(x + nav_width + score_inset, y + 25)
 	var rival_at := Vector2(right - nav_width - score_inset, y + 25)
-	_label("PINK  %d" % duel.score[0], pink_at, score_size, PINK, DISPLAY)
+	var pink_score: int = duel.solo_points() if duel.solo else duel.score[0]
+	_label("PINK  %d" % pink_score, pink_at, score_size, PINK, DISPLAY)
 	_health_hearts(pink_at + Vector2(0, 7), duel.hearts[0], PINK)
 	_center(Arena.DISTRICTS[duel.district][0], Vector2(center_x, y + 21), 20 if portrait else 23, CREAM, DISPLAY)
 	var level_label := "L%02d" % duel.round_number
 	if not duel.solo:
 		level_label += "/%d" % Duel.BEST_OF_LEVELS
 	_center("%s   WIND %s %02d" % [level_label, wind_arrow, absi(int(duel.wind))], Vector2(center_x, y + 38), 7 if portrait else 9, GOLD, PIXEL)
-	_right("%d  %s" % [duel.score[1], rival], rival_at, score_size, CYAN, DISPLAY)
+	_right(rival if duel.solo else "%d  %s" % [duel.score[1], rival], rival_at, score_size, CYAN, DISPLAY)
 	_health_hearts(rival_at + Vector2(-44, 7), duel.hearts[1], CYAN)
 	_button("help", Rect2(right - nav_width, y, nav_width, 48), "HELP", PANEL, CREAM, 18)
 
@@ -311,10 +324,14 @@ func _match(left: float, width: float) -> void:
 		var card := Rect2(battlefield.get_center() - Vector2(card_w / 2.0, 71), Vector2(card_w, 142))
 		_panel(card, INK)
 		draw_rect(Rect2(card.position.x, card.position.y, card_w, 3), GOLD)
-		var fall_result := duel.fallen_fighter >= 0
-		_center(duel.message, card.position + Vector2(card_w / 2.0, 49 if fall_result else 57), 34 if portrait else 43, GOLD, DISPLAY)
-		if fall_result:
-			_center(duel.fighter_name(duel.fallen_fighter) + " FELL OFF!", card.position + Vector2(card_w / 2.0, 72), 17, CREAM)
+		var detail := ""
+		if duel.solo:
+			detail = "+%d POINTS   SCORE %d" % [Duel.POINTS_PER_WIN, duel.solo_points()]
+		elif duel.fallen_fighter >= 0:
+			detail = duel.fighter_name(duel.fallen_fighter) + " FELL OFF!"
+		_center(duel.message, card.position + Vector2(card_w / 2.0, 49 if not detail.is_empty() else 57), 34 if portrait else 43, GOLD, DISPLAY)
+		if not detail.is_empty():
+			_center(detail, card.position + Vector2(card_w / 2.0, 72), 17, CREAM)
 		_button("next", Rect2(card.position.x + 16, card.end.y - 61, card_w - 32, 46), "PLAY AGAIN" if duel.phase == "match" else "NEXT LEVEL", PINK, INK, 23)
 
 func _health_hearts(at: Vector2, hearts: int, color: Color) -> void:
@@ -333,24 +350,72 @@ func _game_over() -> void:
 	buttons.clear()
 	sliders.clear()
 	draw_rect(Rect2(Vector2.ZERO, screen), Color(0.04, 0.02, 0.07, 0.89))
-	var size := Vector2(minf(screen.x - 28.0, 470.0), 252.0)
+	var qualified := qualifying_rank >= 0
+	var size := Vector2(minf(screen.x - 28.0, 470.0), 398.0 if qualified else 252.0)
 	var card := Rect2((screen - size) * 0.5, size)
 	var center := card.get_center().x
 	var y := card.position.y
 	_panel(card, PANEL)
 	draw_rect(Rect2(card.position, Vector2(size.x, 4.0)), PINK)
-	_center("GAME OVER", Vector2(center, y + 72.0), 63, PINK, DISPLAY)
+	_center("GAME OVER", Vector2(center, y + 69.0), 63, PINK, DISPLAY)
 	var reason := "Pink fell off. CPU wins." if duel.fallen_fighter == 0 else "CPU wins the level."
-	_center(reason, Vector2(center, y + 109.0), 25, CREAM)
-	_center("LEVELS CLEARED  %d / %d" % [duel.score[0], Duel.LEVELS_TO_WIN],
-		Vector2(center, y + 139.0), 10, GOLD, PIXEL)
-	_button("next", Rect2(card.position.x + 17, y + 159, size.x - 34, 51), "RETURN TO MENU", GOLD, INK, 24)
-	_center("Returning to menu in %d" % ceili(game_over_remaining), Vector2(center, y + 236.0), 18, MUTED)
+	_center(reason, Vector2(center, y + 102.0), 24, CREAM)
+	_center("SCORE  %d" % duel.solo_points(), Vector2(center, y + 134.0), 13, GOLD, PIXEL)
+	if qualified:
+		_initials_form(card)
+	else:
+		_button("next", Rect2(card.position.x + 17, y + 159, size.x - 34, 51), "RETURN TO MENU", GOLD, INK, 24)
+		_center("Returning to menu in %d" % ceili(game_over_remaining), Vector2(center, y + 236.0), 18, MUTED)
+
+func _initials_form(card: Rect2) -> void:
+	var y := card.position.y
+	var center := card.get_center().x
+	_center("RANK %02d   ENTER 3 INITIALS" % (qualifying_rank + 1), Vector2(center, y + 160.0), 10, CYAN, PIXEL)
+	for i in HighScores.INITIAL_COUNT:
+		var x := center - 110.0 + i * 76.0
+		var selected := i == active_initial
+		_button("initial_up:%d" % i, Rect2(x, y + 176, 68, 36), "+", INK, CREAM, 24)
+		_button("initial_slot:%d" % i, Rect2(x, y + 217, 68, 52), String.chr(KEY_A + initials[i]),
+			GOLD if selected else PANEL, INK if selected else CREAM, 34, GOLD if selected else LINE)
+		_button("initial_down:%d" % i, Rect2(x, y + 274, 68, 36), "−", INK, CREAM, 22)
+	var x := card.position.x + 17.0
+	var inner_width := card.size.x - 34.0
+	_button("save_score", Rect2(x, y + 328, inner_width - 100.0, 43), "SAVE SCORE", GOLD, INK, 24)
+	_button("skip_score", Rect2(card.end.x - 109.0, y + 328, 92, 43), "SKIP", INK, CREAM, 20)
+	if score_save_failed:
+		_center("Couldn’t save the score. Try again or skip.", Vector2(center, y + 390.0), 16, PINK)
+
+func _high_scores_panel() -> void:
+	var size := Vector2(minf(screen.x - 28.0, 470.0), 416.0)
+	var card := Rect2((screen - size) * 0.5, size)
+	var x := card.position.x + 20.0
+	var y := card.position.y
+	_panel(card, PANEL)
+	draw_rect(Rect2(card.position, Vector2(size.x, 4.0)), GOLD)
+	_label("HIGH SCORES", Vector2(x, y + 58.0), 43, CREAM, DISPLAY)
+	_button("dismiss", Rect2(card.end.x - 61, y + 17, 43, 40), "×", INK, CREAM, 25)
+	_label("RANK", Vector2(x, y + 86.0), 9, CYAN, PIXEL)
+	_center("INITIALS", Vector2(card.get_center().x, y + 86.0), 9, CYAN, PIXEL)
+	_right("POINTS", Vector2(card.end.x - 20.0, y + 86.0), 9, CYAN, PIXEL)
+	draw_rect(Rect2(x, y + 94.0, card.size.x - 40.0, 1.0), LINE)
+	if high_scores.entries.is_empty():
+		_center("Play Solo vs CPU to set a score.", card.get_center(), 23, MUTED)
+	for i in high_scores.entries.size():
+		var row := high_scores.entries[i]
+		var baseline := y + 118.0 + i * 24.0
+		var color := GOLD if i == 0 else CREAM
+		_label("%02d" % (i + 1), Vector2(x, baseline), 19, color)
+		_center(row.initials, Vector2(card.get_center().x, baseline), 12, color, PIXEL)
+		_right(str(row.points), Vector2(card.end.x - 20.0, baseline), 20, color)
+	_button("close", Rect2(x, card.end.y - 56, size.x - 40, 41), "BACK TO MENU", GOLD, INK, 22)
 
 func _overlay() -> void:
 	buttons.clear()
 	sliders.clear()
 	draw_rect(Rect2(Vector2.ZERO, screen), Color(0.04, 0.02, 0.07, 0.86))
+	if dialog == "scores":
+		_high_scores_panel()
+		return
 	var width := minf(screen.x - 28, 505)
 	var height := 382.0 if dialog == "help" else (240.0 if dialog == "leave" else 277.0)
 	var rect := Rect2((screen - Vector2(width, height)) * 0.5, Vector2(width, height))
@@ -366,7 +431,7 @@ func _overlay() -> void:
 		_label("Keyboard: aim with the arrow keys, then press Space.", Vector2(x + 33, y + 144), 17, MUTED)
 		_help_line("02", "COLLECT UPGRADES", "×2 gates split shots. M is Mega. C is Cluster.", x, y + 193, PINK)
 		_help_line("03", "LOB OVER COVER", "Lob over obstacles. Three hits win the level.", x, y + 262, GOLD)
-		_label("Clear 3 levels in solo. Local versus is best of 5.", Vector2(x + 33, y + 305), 16, MUTED)
+		_label("Earn 100 per solo win. Local versus is best of 5.", Vector2(x + 33, y + 305), 16, MUTED)
 		_button("close", Rect2(x, rect.end.y - 59, width - 40, 43), "GOT IT", GOLD, INK, 22)
 	elif dialog == "leave":
 		_label("This match’s score will be cleared.", Vector2(x, y + 99), 20, MUTED)
@@ -451,8 +516,11 @@ func _input(event: InputEvent) -> void:
 		_key(event.keycode)
 
 func _key(code: Key) -> void:
-	if _show_game_over() and code in [KEY_ESCAPE, KEY_SPACE, KEY_ENTER]:
-		_action("confirm_home")
+	if _show_game_over():
+		if qualifying_rank >= 0:
+			_initials_key(code)
+		elif code in [KEY_ESCAPE, KEY_SPACE, KEY_ENTER]:
+			_action("confirm_home")
 		return
 	if code == KEY_ESCAPE:
 		if drag == "sling":
@@ -480,6 +548,33 @@ func _key(code: Key) -> void:
 				KEY_DOWN: duel.angle = maxf(Duel.MIN_ANGLE, duel.angle - 1)
 				KEY_LEFT: duel.power = maxf(Duel.MIN_POWER, duel.power - 1)
 				KEY_RIGHT: duel.power = minf(Duel.MAX_POWER, duel.power + 1)
+
+func _initials_key(code: Key) -> void:
+	match code:
+		KEY_ESCAPE: _action("skip_score")
+		KEY_ENTER, KEY_KP_ENTER: _action("save_score")
+		KEY_LEFT: active_initial = posmod(active_initial - 1, HighScores.INITIAL_COUNT)
+		KEY_RIGHT: active_initial = posmod(active_initial + 1, HighScores.INITIAL_COUNT)
+		KEY_UP: _change_initial(1)
+		KEY_DOWN: _change_initial(-1)
+		_:
+			if code >= KEY_A and code <= KEY_Z:
+				initials[active_initial] = code - KEY_A
+				active_initial = mini(active_initial + 1, HighScores.INITIAL_COUNT - 1)
+
+func _change_initial(step: int) -> void:
+	initials[active_initial] = posmod(initials[active_initial] + step, 26)
+
+func _save_high_score() -> void:
+	if not _show_game_over() or qualifying_rank < 0:
+		return
+	var name := ""
+	for letter in initials:
+		name += String.chr(KEY_A + letter)
+	if high_scores.add_score(name, duel.solo_points()) == OK:
+		_action("confirm_home")
+	else:
+		score_save_failed = true
 
 func _press(at: Vector2) -> void:
 	pointer = at
@@ -543,6 +638,7 @@ func _action(key: String) -> void:
 	match key:
 		"help": dialog = "help"
 		"settings": dialog = "settings"
+		"scores": dialog = "scores"
 		"close", "dismiss": dialog = ""
 		"sound":
 			sound_enabled = not sound_enabled
@@ -559,6 +655,11 @@ func _action(key: String) -> void:
 		"play":
 			keyboard_aim = false
 			game_over_remaining = GAME_OVER_SECONDS
+			game_over_ready = false
+			qualifying_rank = -1
+			initials = [0, 0, 0]
+			active_initial = 0
+			score_save_failed = false
 			starting_district = (starting_district + 1) % Duel.LAYOUTS.size()
 			duel.start(mode == 0, difficulty, starting_district)
 			arena.reset_view()
@@ -579,6 +680,10 @@ func _action(key: String) -> void:
 			if duel.can_aim():
 				keyboard_aim = false
 				duel.throw()
+		"save_score":
+			_save_high_score()
+		"skip_score":
+			_action("confirm_home")
 		"next":
 			if duel.solo_lost():
 				_action("confirm_home")
@@ -592,6 +697,11 @@ func _action(key: String) -> void:
 		_:
 			if key.begins_with("difficulty"):
 				difficulty = int(key.trim_prefix("difficulty"))
+			elif key.begins_with("initial_"):
+				active_initial = int(key.get_slice(":", 1))
+				match key.get_slice(":", 0):
+					"initial_up": _change_initial(1)
+					"initial_down": _change_initial(-1)
 
 func _load_settings() -> void:
 	var settings := ConfigFile.new()

@@ -178,14 +178,14 @@ func _test_match_formats(sim: Duel) -> void:
 	assert(sim.solo_lost() and sim.score == [0, 1], "A CPU level win ends the solo run")
 
 	sim.start(true, 1)
-	for i in Duel.LEVELS_TO_WIN:
+	for i in range(5):
 		_impact_throw(sim, [1, 1, 1], "CLUSTER")
-		assert(not sim.solo_lost())
-		if i < Duel.LEVELS_TO_WIN - 1:
-			assert(sim.phase == "round")
-			sim.round_number += 1
-			sim.new_round()
-	assert(sim.phase == "match" and sim.score == [Duel.LEVELS_TO_WIN, 0])
+		assert(not sim.solo_lost() and sim.phase == "round")
+		assert(sim.solo_points() == (i + 1) * 100)
+		sim.round_number += 1
+		sim.new_round()
+	_impact_throw(sim, [0, 0, 0], "CLUSTER")
+	assert(sim.solo_lost() and sim.solo_points() == 500)
 
 	sim.start(false, 1)
 	var victims := [1, 0, 0, 1, 0]
@@ -199,3 +199,4 @@ func _test_match_formats(sim: Duel) -> void:
 			sim.round_number += 1
 			sim.new_round()
 	assert(sim.phase == "match" and sim.round_number == 5 and sim.score == [2, 3])
+	assert(sim.solo_points() == 0, "Local versus does not contribute arcade points")
