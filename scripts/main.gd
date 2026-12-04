@@ -273,7 +273,8 @@ func _match(left: float, width: float) -> void:
 			"aim":
 				status = "CPU IS AIMING…" if duel.is_cpu() else ("PINK'S TURN" if duel.turn == 0 else "CYAN'S TURN")
 			"flight": status = "BANANA IN FLIGHT"
-			"settle": status = "NEXT TURN…"
+			"settle":
+				status = "GORILLA FALLING…" if duel.is_falling(0) or duel.is_falling(1) else "NEXT TURN…"
 	var upgrade: String = duel.loaded[duel.turn]
 	var status_baseline := status_y + (26.0 if not upgrade.is_empty() else 33.0)
 	_label(status, Vector2(x + 13, status_baseline), 24, PINK if duel.turn == 0 else CYAN, DISPLAY)
@@ -295,7 +296,10 @@ func _match(left: float, width: float) -> void:
 		var card := Rect2(battlefield.get_center() - Vector2(card_w / 2.0, 71), Vector2(card_w, 142))
 		_panel(card, INK)
 		draw_rect(Rect2(card.position.x, card.position.y, card_w, 3), GOLD)
-		_center(duel.message, card.position + Vector2(card_w / 2.0, 57), 34 if portrait else 43, GOLD, DISPLAY)
+		var fall_result := duel.fallen_fighter >= 0
+		_center(duel.message, card.position + Vector2(card_w / 2.0, 49 if fall_result else 57), 34 if portrait else 43, GOLD, DISPLAY)
+		if fall_result:
+			_center(duel.fighter_name(duel.fallen_fighter) + " FELL OFF!", card.position + Vector2(card_w / 2.0, 72), 17, CREAM)
 		_button("next", Rect2(card.position.x + 16, card.end.y - 61, card_w - 32, 46), "PLAY AGAIN" if duel.phase == "match" else "NEXT LEVEL", PINK, INK, 23)
 
 func _health_hearts(at: Vector2, hearts: int, color: Color) -> void:

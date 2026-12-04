@@ -6,7 +6,8 @@ A pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5
 - Wind shifts every round. The wind indicator shows which way it pushes your shot.
 - Reactor Row, Fallout Flats, Cryo Harbor, and Gamma City rotate between rounds. Each district has different heights and destructible cover. Lob over cooling stacks, soda cans, ice cargo, and neon banana signs. Impacts bloom into cartoon mushroom clouds.
 - Fly through a cyan **×2** gate to split a shot. Hit a gold **M** crate for a bigger blast or a pink **C** crate for a three-banana throw. Crates load the next throw.
-- Each gorilla starts a level with three hearts. Each banana that hits takes one heart, including each banana from a Split or Cluster throw. Win three levels to take the match. You can disable slow-motion zooms or mute the arcade sound effects in Settings.
+- Each gorilla starts a level with three hearts. Each banana that hits takes one heart, including bananas from Split and Cluster throws. A gorilla falls when it loses its footing and loses the level if it falls off-screen. Win three levels to take the match.
+- Bananas trigger a tight slow-motion close-up when they fly toward a nearby gorilla. You can disable bullet time or mute the arcade sound effects in Settings.
 
 ## Run locally
 

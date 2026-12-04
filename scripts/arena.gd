@@ -19,6 +19,7 @@ const CREAM := Color("#fff3dc")
 const PEEL := Color("#ffa442")
 const JAM := Color("#bc316f")
 const CLOUD_LIFE := 1.15
+const CLOSE_UP_ZOOM := 2.35
 const CLOUD_SHAPE := [
 	Vector2(-5, -1), Vector2(-4, -1), Vector2(-4, -3), Vector2(-2, -3),
 	Vector2(-2, -4), Vector2(2, -4), Vector2(2, -3), Vector2(4, -3),
@@ -33,7 +34,6 @@ var clouds: Array[Dictionary] = []
 var pull := Vector2.ZERO
 var holding := false
 var show_guide := false
-var kick := 0.0
 var paused := false
 var view_size := Duel.SIZE
 var camera_zoom := 1.0
@@ -52,12 +52,11 @@ func _process(delta: float) -> void:
 	if paused:
 		return
 	time += delta
-	kick = maxf(0.0, kick - delta * 60.0)
-	var target_zoom := 1.26 if duel.slow > 0.0 else 1.0 + kick * 0.003
-	camera_zoom = lerpf(camera_zoom, target_zoom, minf(delta * 7.0, 1.0))
-	var target_focus := duel.focus if duel.slow > 0.0 else Duel.SIZE / 2.0
-	target_focus = target_focus.clamp(Duel.SIZE * 0.39, Duel.SIZE * 0.61)
-	camera_focus = camera_focus.lerp(target_focus, minf(delta * 9.0, 1.0))
+	var closing_in := duel.slow > 0.0
+	var target_zoom := CLOSE_UP_ZOOM if closing_in else 1.0
+	camera_zoom = lerpf(camera_zoom, target_zoom, minf(delta * 13.0, 1.0))
+	var target_focus := duel.focus if closing_in else _wide_focus()
+	camera_focus = camera_focus.lerp(target_focus, minf(delta * 15.0, 1.0))
 	for i in range(debris.size() - 1, -1, -1):
 		if time - debris[i].z > 0.85:
 			debris.remove_at(i)
@@ -81,9 +80,8 @@ func reset_view() -> void:
 	show_guide = false
 	launched_at = -10.0
 	impact_at = -10.0
-	kick = 0.0
 	camera_zoom = 1.0
-	camera_focus = Duel.SIZE / 2.0
+	camera_focus = _wide_focus()
 
 func _on_cue(event: String, at: Vector2) -> void:
 	if event == "throw":
@@ -101,19 +99,19 @@ func _on_burst(at: Vector2, mega: bool) -> void:
 	for i in 11:
 		sparkles.append(Vector2(randf_range(-112, 112), randf_range(-118, -25)))
 	clouds.append({"at": at, "age": 0.0, "mega": mega, "sparkles": sparkles})
-	if duel.slow_motion:
-		kick = 10.0 if mega else 6.5
 
 func _on_collapse(cells: Array[Vector2i]) -> void:
 	for cell in cells:
 		debris.append(Vector3(cell.x * Duel.TILE, cell.y * Duel.TILE, time))
 
+func _wide_focus() -> Vector2:
+	return Vector2(Duel.SIZE.x * 0.5, Duel.SIZE.y - view_size.y * 0.5)
+
 func _camera_offset() -> Vector2:
 	var sky := view_size.y - Duel.SIZE.y
-	var center := view_size / 2.0 - (camera_focus - Vector2(0, sky * 0.5)) * camera_zoom
-	var bump := Vector2(sin(time * 89.0), cos(time * 104.0)) * kick
+	var center := view_size / 2.0 - camera_focus * camera_zoom
 	var lower := Vector2(view_size.x * (1.0 - camera_zoom), view_size.y - Duel.SIZE.y * camera_zoom)
-	return (center + bump).clamp(lower, Vector2(0, sky * camera_zoom))
+	return center.clamp(lower, Vector2(0, sky * camera_zoom))
 
 func to_view(point: Vector2) -> Vector2:
 	return _camera_offset() + point * camera_zoom
@@ -186,7 +184,8 @@ func _draw_roofs() -> void:
 					draw_rect(Rect2(cell + Vector2(2, 3), Vector2(8, 9)), light if lit else Color("#161428"))
 	for i in duel.players.size():
 		var at := duel.players[i]
-		draw_rect(Rect2(at + Vector2(-29, 0), Vector2(58, 4)), PINK if i == 0 else CYAN)
+		if at.y < Duel.FALL_LIMIT and not duel.is_falling(i):
+			draw_rect(Rect2(at + Vector2(-29, 0), Vector2(58, 4)), PINK if i == 0 else CYAN)
 
 func _draw_prop(box: Rect2, style: String) -> void:
 	var edge: Color = DISTRICTS[duel.district][2]
@@ -268,6 +267,8 @@ func _draw_upgrade(at: Vector2, kind: String) -> void:
 
 func _draw_gorilla(i: int) -> void:
 	var at := duel.players[i]
+	if at.y >= Duel.FALL_LIMIT:
+		return
 	var active := i == duel.turn and duel.phase == "aim"
 	var bob := -2.0 if active and fmod(time, 0.65) > 0.4 else 0.0
 	var tex := PINK_SPRITE if i == 0 else CYAN_SPRITE
@@ -277,17 +278,21 @@ func _draw_gorilla(i: int) -> void:
 		var spring := 1.0 - smoothstep(0.0, 0.25, time - launched_at)
 		squash -= 0.19 * spring
 		recoil = (-9.0 if i == 0 else 9.0) * spring
-	if i == duel.point_winner:
+	if duel.is_falling(i):
+		squash += minf(0.18, duel.fall_speed[i] / 1800.0)
+	elif i == duel.point_winner:
 		var cheer := maxf(0.0, 1.0 - (time - impact_at) * 0.42)
 		bob -= absf(sin((time - impact_at) * 9.0)) * 24.0 * cheer
-	var height := 73.0 * squash
-	var width := 73.0 * float(tex.get_width()) / tex.get_height() / squash
+	var height := Duel.FIGHTER_HEIGHT * squash
+	var width := Duel.FIGHTER_HEIGHT * float(tex.get_width()) / tex.get_height() / squash
 	draw_texture_rect(tex, Rect2(at + Vector2(-width / 2.0 + recoil, -height + bob), Vector2(width, height)), false)
-	_center(PIXEL, "PINK" if i == 0 else ("CPU" if duel.solo else "CYAN"), at + Vector2(0,-85), 10, PINK if i == 0 else CYAN)
+	_center(PIXEL, duel.fighter_name(i), at + Vector2(0,-85), 10, PINK if i == 0 else CYAN)
 	if active:
 		draw_colored_polygon(PackedVector2Array([at + Vector2(-7,-110), at + Vector2(7,-110), at + Vector2(0,-101)]), GOLD)
 
 func _draw_launcher() -> void:
+	if duel.is_falling(duel.turn) or duel.players[duel.turn].y >= Duel.FALL_LIMIT:
+		return
 	var at := duel.muzzle().round()
 	var facing := 1.0 if duel.turn == 0 else -1.0
 	var stem := PackedVector2Array([at + Vector2(7 * facing, 44), at + Vector2(16 * facing, 12), at + Vector2(9 * facing, -10)])

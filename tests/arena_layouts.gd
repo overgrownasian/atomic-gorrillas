@@ -1,6 +1,7 @@
 extends SceneTree
 
 const Duel = preload("res://scripts/duel.gd")
+const Arena = preload("res://scripts/arena.gd")
 
 func _initialize() -> void:
 	var sim := Duel.new()
@@ -22,8 +23,11 @@ func _initialize() -> void:
 					"No playable lob in district %d from side %d with wind %.0f" % [district, side, wind])
 	_test_destructible_cover(sim)
 	_test_three_hit_levels(sim)
+	_test_falling(sim)
+	_test_bullet_time(sim)
 	print("All four districts block shallow shots and allow lobs from both sides at every tested wind.")
 	print("Three-hit levels, damage per banana, and match progression passed.")
+	print("Landing, ring-outs, and bullet-time framing passed.")
 	quit()
 
 func _reaches_target(sim: Duel, degrees: float, force: float, target: Vector2) -> bool:
@@ -98,4 +102,69 @@ func _land_projectiles(sim: Duel, victims: Array[int]) -> void:
 		banana.at = sim.player_center(victims[i])
 		banana.speed = Vector2.ZERO
 		banana.age = 0.3
+	sim._step()
+
+func _test_falling(sim: Duel) -> void:
+	sim.start(false, 1)
+	sim.slow_motion = false
+	var feet := sim.players[0]
+	var roof_row := floori(feet.y / Duel.TILE)
+	for x in range(floori((feet.x - 20.0) / Duel.TILE), floori((feet.x + 20.0) / Duel.TILE) + 1):
+		for row in range(roof_row, roof_row + 2):
+			sim.holes[Vector2i(x, row)] = true
+	sim.phase = "settle"
+	sim.countdown = 0.0
+	sim.advance(Duel.STEP)
+	assert(sim.players[0].y > feet.y and sim.phase == "settle", "Wait for the fighter to land")
+	for i in 120:
+		sim.advance(Duel.STEP)
+	assert(is_equal_approx(sim.players[0].y, feet.y + 2.0 * Duel.TILE))
+	assert(sim.hearts == [3, 3] and sim.phase == "aim", "Landing should keep health and continue the level")
+
+	for fighter in 2:
+		sim.start(false, 1)
+		sim.loaded[sim.turn] = "MEGA"
+		sim.throw()
+		sim.projectiles[0].at = Vector2(sim.players[fighter].x, Duel.SIZE.y - 16.0)
+		sim.projectiles[0].speed = Vector2.ZERO
+		sim.advance(Duel.STEP)
+		assert(sim.is_falling(fighter) and sim.hearts[fighter] == Duel.MAX_HEARTS)
+		assert(sim.phase == "settle" and sim.fallen_fighter == -1, "Keep playing while the gorilla falls")
+		for i in 180:
+			sim.advance(Duel.STEP)
+		assert(sim.players[fighter].y >= Duel.FALL_LIMIT and sim.hearts[fighter] == 0)
+		assert(sim.fallen_fighter == fighter and sim.score[1 - fighter] == 1 and sim.phase == "round")
+
+func _test_bullet_time(sim: Duel) -> void:
+	sim.slow_motion = true
+	sim.start(false, 1)
+	_shot_from(sim, sim.gates[0], Vector2.ZERO)
+	assert(sim.projectiles.size() == 2 and sim.slow == 0.0, "Gates should not zoom the camera")
+	_shot_from(sim, sim.upgrades[0].at, Vector2.ZERO)
+	assert(sim.loaded[sim.turn] == "MEGA" and sim.slow == 0.0, "Crates should not zoom the camera")
+	_shot_from(sim, sim.buildings[4].get_center(), Vector2.ZERO)
+	assert(sim.phase == "settle" and sim.slow == 0.0, "Distant blasts should not zoom the camera")
+
+	var target := sim.player_center(1)
+	var flyby := target - Vector2(91, 7)
+	_shot_from(sim, flyby, Vector2(-220, 0))
+	assert(sim.slow == 0.0, "A banana moving away should not trigger bullet time")
+	_shot_from(sim, flyby, Vector2(220, 0))
+	assert(sim.slow > 0.0 and sim.focus.distance_to(target) < 50.0, "Focus on the approaching banana and gorilla")
+
+	var arena := Arena.new()
+	arena.duel = sim
+	for size in [Duel.SIZE, Vector2(Duel.SIZE.x, 1000)]:
+		arena.view_size = size
+		arena.reset_view()
+		arena._process(0.1)
+		assert(arena.camera_zoom > 2.0, "The camera should punch in close")
+		var frame := Rect2(Vector2.ZERO, size)
+		assert(frame.has_point(arena.to_view(target)) and frame.has_point(arena.to_view(flyby)))
+	arena.free()
+
+func _shot_from(sim: Duel, at: Vector2, velocity: Vector2) -> void:
+	sim.phase = "flight"
+	sim.projectiles.assign([sim._banana(at, velocity, 0, false)])
+	sim.projectiles[0].age = 0.3
 	sim._step()
