@@ -156,12 +156,16 @@ func _draw() -> void:
 		elif page == "duel":
 			heading = Arena.DISTRICTS[duel.district][0]
 			var lines := _match_status()
-			status = lines[0] + ". "
+			var sentences := PackedStringArray([lines[0]])
 			if lines.size() > 1 and lines[0] != "RELEASE TO THROW":
-				status += lines[1] + " "
-			status += "Pink %d hearts. %s %d hearts." % [duel.hearts[0], duel.fighter_name(1), duel.hearts[1]]
-			for item in _match_details():
-				status += " " + item + "."
+				sentences.append(lines[1])
+			sentences.append("Pink %d hearts. %s %d hearts." % [duel.hearts[0], duel.fighter_name(1), duel.hearts[1]])
+			sentences.append_array(_match_details())
+			for line in sentences:
+				if not line.is_empty():
+					status += (" " if not status.is_empty() else "") + line
+					if not ".!?…".contains(line.right(1)):
+						status += "."
 		web_access.sync(screen, controls, heading, status)
 
 func _tap_height() -> float:
