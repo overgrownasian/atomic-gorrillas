@@ -1,0 +1,18 @@
+# Atomic Gorillas
+
+A mobile-first, pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5.1. Play solo against Easy, Normal, or Hard AI, or hand the screen back and forth in local versus.
+
+- Drag up in the arena or use the Angle and Power sliders, then press **Throw Banana**. On a keyboard, use the arrow keys and Space.
+- Wind shifts every round. The wind indicator shows which way it pushes your shot.
+- Fly through a cyan **×2** gate to split a shot. Hit a gold **M** crate for a bigger blast or a pink **C** crate for a three-banana throw. Crates load the next throw.
+- Score three points to win. You can disable slow-motion zooms or mute the arcade sound effects in Settings.
+
+## Run locally
+
+Open `project.godot` in Godot 4.5.1 and run the main scene. For a browser build, install the matching Godot export templates and run `scripts/export-web.sh`. Serve the resulting `build/web` directory over HTTP.
+
+## GitHub Pages
+
+Set the repository’s Pages source to **GitHub Actions**. The deployment workflow builds the game on pushes to `main` and can also be started manually. The single-threaded Web export runs without cross-origin isolation headers.
+
+The startup image is the original Overgrownasian Studios splash from [Level Climber](https://github.com/overgrownasian/Level-climber/blob/79aff989acd22aa65683fffa7b3a48a31c54ad54/index.png). Font licenses are included in `assets/`.

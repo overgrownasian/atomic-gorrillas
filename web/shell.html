@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+	<meta name="theme-color" content="#110d1d">
+	<meta name="description" content="Atomic Gorillas. A pixel-art rooftop artillery game from Overgrownasian Studios.">
+	<title>Atomic Gorillas</title>
+	<link rel="icon" href="icon.svg" type="image/svg+xml">
+	$GODOT_HEAD_INCLUDE
+	<style>
+		* { box-sizing: border-box; }
+		html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #110d1d; color: #fff4dc; }
+		body { font: 16px system-ui, sans-serif; overscroll-behavior: none; }
+		#canvas { display: block; position: absolute; inset: 0; outline: none; touch-action: none; }
+		#status { position: fixed; inset: 0; display: grid; place-items: center; background: #110d1d; }
+		#status[hidden] { display: none; }
+		#splash { width: 100%; height: 100%; max-height: 100dvh; object-fit: contain; }
+		#loading { position: absolute; bottom: max(7%, env(safe-area-inset-bottom)); display: grid; gap: 9px; text-align: center; letter-spacing: .14em; font-weight: 700; font-size: .72rem; }
+		progress { width: 150px; height: 7px; accent-color: #ffda46; }
+		#notice { position: absolute; bottom: 5%; max-width: min(92vw, 34rem); padding: 1rem 1.25rem; text-align: center; background: #311e49; border: 2px solid #ff398c; }
+		button { padding: .65rem 1.1rem; color: #110d1d; background: #ffda46; border: 0; font: inherit; font-weight: 800; cursor: pointer; }
+	</style>
+</head>
+<body>
+	<canvas id="canvas" aria-label="Atomic Gorillas game" tabindex="0">Atomic Gorillas requires a browser with canvas support.</canvas>
+	<div id="status">
+		<img id="splash" src="studio-splash.png" alt="Overgrownasian Studios">
+		<div id="loading" role="status">LOADING GAME <progress id="progress" aria-label="Download progress"></progress></div>
+		<div id="notice" hidden role="alert"><p id="error"></p><button type="button" id="retry">Reload game</button></div>
+	</div>
+	<script src="$GODOT_URL"></script>
+	<script>
+		const loadStart = performance.now();
+		const config = $GODOT_CONFIG;
+		const engine = new Engine(config);
+		const status = document.querySelector("#status");
+		const progress = document.querySelector("#progress");
+		const canvas = document.querySelector("#canvas");
+
+		function onError(error) {
+			document.querySelector("#loading").hidden = true;
+			document.querySelector("#loading").style.display = "none";
+			document.querySelector("#notice").hidden = false;
+			document.querySelector("#error").textContent = error instanceof Error ? error.message : String(error);
+		}
+
+		document.querySelector("#retry").addEventListener("click", () => location.reload());
+		canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+
+		engine.startGame({
+			canvas,
+			onProgress(current, total) {
+				if (total > 0) { progress.max = total; progress.value = current; }
+			}
+		}).then(() => {
+			setTimeout(() => {
+				status.hidden = true;
+				canvas.focus({ preventScroll: true });
+			}, Math.max(0, 850 - (performance.now() - loadStart)));
+		}).catch(onError);
+	</script>
+</body>
+</html>

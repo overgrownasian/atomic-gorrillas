@@ -1,0 +1,53 @@
+name: Deploy Atomic Gorillas
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  GODOT_VERSION: "4.5.1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - name: Install Godot and Web template
+        run: |
+          set -euo pipefail
+          release="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          base="Godot_v${GODOT_VERSION}-stable"
+          curl -fLsS --retry 3 "$release/${base}_linux.x86_64.zip" -o "$RUNNER_TEMP/godot.zip"
+          curl -fLsS --retry 3 "$release/${base}_export_templates.tpz" -o "$RUNNER_TEMP/templates.zip"
+          unzip -oq "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP"
+          template_dir="$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          mkdir -p "$template_dir"
+          unzip -ojq "$RUNNER_TEMP/templates.zip" 'templates/web_nothreads_release.zip' -d "$template_dir"
+          echo "GODOT_BIN=$RUNNER_TEMP/${base}_linux.x86_64" >> "$GITHUB_ENV"
+      - name: Export Web
+        run: scripts/export-web.sh
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: build/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
