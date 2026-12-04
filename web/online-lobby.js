@@ -7,12 +7,16 @@
 	const endpoint = document.querySelector('meta[name="atomic-gorillas-signaling"]')?.content.trim().replace(/\/+$/, "");
 	const inviteParameter = "online-invite";
 	const rtc = () => window.AtomicGorillasRTC;
+	const qr = () => window.AtomicGorillasQR;
+	const camera = () => window.AtomicGorillasQRScanner;
 	let generation = 0;
 	let panel = "choose";
 	let signalController;
 	let timer;
 	let acceptingAnswer = false;
 	let backgroundHidden;
+	let scan;
+	let scanKind = "";
 	const isOpen = () => dialog.hasAttribute("open");
 
 	function setStatus(message = "") {
@@ -29,6 +33,7 @@
 
 	function clearPending() {
 		generation += 1;
+		stopScanner();
 		clearTimeout(timer);
 		signalController?.abort();
 		signalController = new AbortController();
@@ -73,7 +78,7 @@
 		if (!isOpen()) return;
 		clearPending();
 		if (cancel) rtc()?.close();
-		for (const id of ["invite", "host-answer", "join-invite", "answer"]) field(id).value = "";
+		for (const id of ["invite", "invite-link", "host-answer", "join-invite", "answer"]) field(id).value = "";
 		if (nativeDialog) dialog.close();
 		else {
 			dialog.removeAttribute("open");
@@ -84,11 +89,94 @@
 		canvas.focus({ preventScroll: true });
 	}
 
-	function showManual() {
-		field("room").hidden = true;
-		field("manual-summary").hidden = true;
-		field("manual").open = true;
-		field("host-help").textContent = "Send your friend the invite. Keep this game open until they connect.";
+	function inviteLink(code) {
+		const url = new URL(window.location.href);
+		url.hash = new URLSearchParams({ [inviteParameter]: code }).toString();
+		return url.href;
+	}
+
+	function showQR(side, text) {
+		const figure = field(`${side}-qr-panel`);
+		let shown = false;
+		if (text) {
+			figure.hidden = false;
+			figure.parentElement.setAttribute("data-with-qr", "");
+			try {
+				qr().render(field(`${side}-qr`), text);
+				shown = true;
+			} catch { /* The original code remains available. */ }
+		}
+		figure.hidden = !shown;
+		figure.parentElement.toggleAttribute("data-with-qr", shown);
+		return shown;
+	}
+
+	function pack(code) {
+		try { return qr()?.pack(code) || ""; }
+		catch { return ""; }
+	}
+
+	function pairingCode(text, kind) {
+		const token = (kind === "invite" ? inviteFrom(text) : text).trim();
+		if (!token.startsWith("AGQ1")) return token;
+		const prefix = kind === "invite" ? "AGQ1I." : "AGQ1A.";
+		if (!token.startsWith(prefix) || !qr()) throw new Error(`Use a valid ${kind === "invite" ? "invite" : "reply"} code.`);
+		return qr().unpack(token);
+	}
+
+	function stopScanner(restoreFocus = false) {
+		if (!scanKind) return;
+		const button = scanKind === "invite" ? "scan-invite" : "scan-reply";
+		scanKind = "";
+		scan?.stop();
+		scan = null;
+		delete dialog.dataset.scanning;
+		field("scan-panel").hidden = true;
+		if (restoreFocus) field(button).focus({ preventScroll: true });
+	}
+
+	function startScanner(kind) {
+		if (scanKind || !camera()?.supported()) return;
+		const attempt = generation;
+		const label = field("scan-label");
+		const instructions = kind === "invite" ? "Point your camera at the invite QR code." : "Point your camera at the reply QR code.";
+		const expectedCode = kind === "invite" ? /^AG1I\.[A-Za-z0-9_-]+$/ : /^AG1A\.[A-Za-z0-9_-]+$/;
+		const failed = (message) => {
+			if (!current(attempt) || scanKind !== kind) return;
+			stopScanner(true);
+			showError(message);
+		};
+		label.textContent = instructions;
+		showError();
+		scanKind = kind;
+		dialog.dataset.scanning = "";
+		field("scan-panel").hidden = false;
+		field("scan-cancel").focus();
+		try {
+			scan = camera().start(field("scan-video"), (text) => {
+				if (!current(attempt) || scanKind !== kind) return true;
+				let code;
+				try {
+					code = pairingCode(text, kind).replace(/\s/g, "");
+					if (!expectedCode.test(code)) throw new Error();
+				} catch {
+					const reminder = kind === "invite" ? "Scan the host’s invite QR code." : "Scan your friend’s reply QR code.";
+					if (label.textContent !== reminder) label.textContent = reminder;
+					return false;
+				}
+				stopScanner(true);
+				if (kind === "invite") {
+					field("join-invite").value = code;
+					void join(code);
+				} else {
+					field("host-answer").value = code;
+					void connect(code, attempt);
+				}
+				return true;
+			}, failed);
+		} catch (error) {
+			failed(describeError(error, "The camera is unavailable. You can paste the code."));
+		}
 	}
 
 	async function request(path, options = {}) {
@@ -110,7 +198,7 @@
 		timer = setTimeout(async () => {
 			if (!current(attempt) || acceptingAnswer) return;
 			if (Date.now() >= room.expiresAt) {
-				showManual();
+				field("room").hidden = true;
 				setStatus("The room code expired. You can still share the invite link or code.");
 				return;
 			}
@@ -123,7 +211,7 @@
 				else pollAnswer(room, attempt);
 			} catch {
 				if (!current(attempt) || acceptingAnswer) return;
-				showManual();
+				field("room").hidden = true;
 				setStatus("Room codes are unavailable. Share the invite link or invite code.");
 			}
 		}, 1200);
@@ -134,7 +222,13 @@
 		rtc().close();
 		const attempt = generation;
 		showPanel("host");
-		showManual();
+		field("room").hidden = true;
+		field("invite-label").hidden = true;
+		field("invite").hidden = true;
+		field("invite-link-label").hidden = true;
+		field("invite-link").hidden = true;
+		field("scan-reply").hidden = !camera()?.supported();
+		field("scan-reply").disabled = false;
 		field("host-answer").value = "";
 		field("connect").disabled = false;
 		field("host-content").hidden = true;
@@ -152,7 +246,14 @@
 		}
 		if (!current(attempt)) return;
 		field("invite").value = offer;
+		const compact = pack(offer);
+		const inviteUrl = inviteLink(compact || offer);
+		field("invite-link").value = inviteUrl;
 		field("host-content").hidden = false;
+		const shown = showQR("invite", compact ? inviteUrl : "");
+		field("host-help").textContent = shown
+			? "Have your friend scan the invite with their phone camera. Keep this game open."
+			: "Send your friend the invite link or code. Keep this game open.";
 		setStatus("Invite ready.");
 		if (!endpoint) return;
 		try {
@@ -160,9 +261,6 @@
 			if (!current(attempt) || acceptingAnswer) return;
 			field("room-code").value = room.code;
 			field("room").hidden = false;
-			field("host-help").textContent = "Send the room code to your friend. Keep this game open until they connect.";
-			field("manual-summary").hidden = false;
-			if (!field("manual").contains(document.activeElement)) field("manual").open = false;
 			setStatus("Room code ready.");
 			pollAnswer(room, attempt);
 		} catch {
@@ -172,17 +270,20 @@
 
 	async function connect(answer, attempt) {
 		if (!current(attempt) || acceptingAnswer) return;
+		stopScanner(true);
 		acceptingAnswer = true;
 		clearTimeout(timer);
 		field("connect").disabled = true;
+		field("scan-reply").disabled = true;
 		showError();
 		setStatus("Connecting…");
 		try {
-			await rtc().acceptAnswer(answer);
+			await rtc().acceptAnswer(pairingCode(answer, "reply"));
 		} catch (error) {
 			if (!current(attempt)) return;
 			acceptingAnswer = false;
 			field("connect").disabled = false;
+			field("scan-reply").disabled = false;
 			setStatus();
 			showError(describeError(error, "Could not connect. Ask your friend for their current answer."));
 		}
@@ -194,6 +295,8 @@
 		showPanel("join");
 		field("join-form").hidden = false;
 		field("join-submit").disabled = false;
+		field("scan-invite").hidden = !camera()?.supported();
+		field("scan-invite").disabled = false;
 		field("answer-panel").hidden = true;
 		field("answer").value = "";
 		field("join-label").textContent = endpoint ? "Room code, invite link, or invite code" : "Paste your friend’s invite link or code";
@@ -216,17 +319,19 @@
 		const attempt = generation;
 		const room = endpoint && /^[0-9a-z]{6}$/i.test(text) ? text.toUpperCase() : "";
 		field("join-submit").disabled = true;
+		field("scan-invite").disabled = true;
 		showError();
 		setStatus(room ? "Looking up room…" : "Creating an answer…");
 		let answer;
 		try {
-			const offer = room ? (await request(`/rooms/${encodeURIComponent(room)}`)).offer : inviteFrom(text);
+			const offer = room ? (await request(`/rooms/${encodeURIComponent(room)}`)).offer : pairingCode(text, "invite");
 			if (!current(attempt)) return;
 			setStatus("Creating an answer…");
 			answer = await rtc().createAnswer(offer);
 		} catch (error) {
 			if (current(attempt)) {
 				field("join-submit").disabled = false;
+				field("scan-invite").disabled = false;
 				setStatus();
 				showError(describeError(error, "Could not join. Check the invite and try again."));
 			}
@@ -236,9 +341,12 @@
 		field("join-form").hidden = true;
 		field("answer").value = answer;
 		field("answer-panel").hidden = false;
-		field("answer-help").textContent = "Send this answer to the host. Keep this game open while they connect.";
-		field("copy-answer").focus({ preventScroll: true });
-		setStatus("Answer ready.");
+		const shown = showQR("answer", pack(answer));
+		field("answer-help").textContent = shown
+			? "Ask the host to scan your reply in the game. Keep this game open."
+			: "Send this reply code to the host. Keep this game open.";
+		field("title").focus({ preventScroll: true });
+		setStatus("Reply ready.");
 		if (!room) return;
 		try {
 			await post(`/rooms/${encodeURIComponent(room)}/answer`, { answer });
@@ -255,9 +363,12 @@
 		const invite = new URLSearchParams(location.hash.slice(1)).get(inviteParameter);
 		if (!invite) return;
 		open();
-		if (rtc()?.supported()) openJoin(invite);
 		location.hash = "";
 		history.replaceState(history.state, "", location);
+		if (rtc()?.supported()) {
+			openJoin(invite);
+			if (invite.startsWith("AGQ1I.")) void join(invite);
+		}
 	}
 
 	async function copy(text, label, fallback) {
@@ -268,9 +379,11 @@
 		} catch {
 			if (!current(attempt)) return;
 			if (fallback) {
+				dialog.querySelector(`label[for="${fallback.id}"]`).hidden = false;
+				fallback.hidden = false;
 				fallback.focus();
 				fallback.select();
-				setStatus("Use your browser’s Copy command for the selected code.");
+				setStatus("Use your browser’s Copy command for the selected text.");
 			} else {
 				setStatus("Select and copy the room code.");
 			}
@@ -279,6 +392,9 @@
 
 	field("host").addEventListener("click", host);
 	field("join").addEventListener("click", () => openJoin());
+	field("scan-reply").addEventListener("click", () => startScanner("reply"));
+	field("scan-invite").addEventListener("click", () => startScanner("invite"));
+	field("scan-cancel").addEventListener("click", () => stopScanner(true));
 	field("back").addEventListener("click", () => {
 		clearPending();
 		rtc()?.close();
@@ -298,20 +414,16 @@
 		if (invite) join(invite);
 		else showError("Paste your friend’s invite to join.");
 	});
-	field("copy-link").addEventListener("click", () => {
-		const invite = field("invite");
-		const url = new URL(window.location.href);
-		url.hash = new URLSearchParams({ [inviteParameter]: invite.value }).toString();
-		copy(url.href, "Invite link", invite);
-	});
+	field("copy-link").addEventListener("click", () => copy(field("invite-link").value, "Invite link", field("invite-link")));
 	field("copy-invite").addEventListener("click", () => copy(field("invite").value, "Invite code", field("invite")));
-	field("copy-answer").addEventListener("click", () => copy(field("answer").value, "Answer code", field("answer")));
+	field("copy-answer").addEventListener("click", () => copy(field("answer").value, "Reply code", field("answer")));
 	field("copy-room").addEventListener("click", () => copy(field("room-code").value, "Room code"));
 	dialog.addEventListener("keydown", (event) => {
 		event.stopPropagation();
 		if (event.key === "Escape") {
 			event.preventDefault();
-			close(true);
+			if (scanKind) stopScanner(true);
+			else close(true);
 		}
 		if (!nativeDialog && event.key === "Tab") {
 			const controls = [...dialog.querySelectorAll("button:not(:disabled), textarea:not(:disabled), summary")]
@@ -326,7 +438,8 @@
 	dialog.addEventListener("keyup", (event) => event.stopPropagation());
 	dialog.addEventListener("cancel", (event) => {
 		event.preventDefault();
-		close(true);
+		if (scanKind) stopScanner(true);
+		else close(true);
 	});
 	if (!nativeDialog) {
 		document.addEventListener("focusin", (event) => {

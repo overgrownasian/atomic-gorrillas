@@ -10,5 +10,6 @@ output="$(cd "$output" && pwd)"
 python3 web/pack-web.py "$output"
 cp assets/studio-splash.png web/icon.svg web/manifest.webmanifest \
    web/apple-touch-icon.png web/icon-192.png web/icon-512.png \
-   web/rtc.js web/online-lobby.js "$output/"
+   web/rtc.js web/pairing-qr.js web/qr-scanner.js web/online-lobby.js "$output/"
+cp -R web/vendor "$output/"
 touch "$output/.nojekyll"

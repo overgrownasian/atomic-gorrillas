@@ -13,7 +13,9 @@ A pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5
 
 ## Online versus
 
-Open the web game on two devices that can reach each other, usually on the same Wi-Fi network. Choose **Online VS**. The host selects **Host** and shares the invite link. The guest opens it, joins, and sends the answer code back. The host pastes the answer to start the match. Both players choose **Next Level** between levels.
+Open the web game on two devices that can reach each other, usually on the same Wi-Fi network. The host chooses **Online VS → Host match**. The guest scans the invite QR with their phone camera and opens the link. When the guest's reply QR appears, the host chooses **Scan reply QR** and scans it to start the match.
+
+For desktop or mixed-device play, the host can copy the invite link or invite code. The guest opens the link or pastes the code in **Join match**, then copies the reply code for the host to paste and connect. Both players choose **Next Level** between levels.
 
 The host plays Pink and runs the match. The guest plays Cyan. The browsers exchange turns and updates over a direct WebRTC data channel. To add six-character rooms, deploy the optional [room-code service](signaling/README.md) and set `ATOMIC_GORILLAS_SIGNALING_URL` for the web export.
 

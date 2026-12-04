@@ -91,6 +91,17 @@
 		#online-room-code { color: #57eddf; font: 800 1.7rem ui-monospace, monospace; letter-spacing: .12em; }
 		#online-room { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; padding: 10px; background: #100c1b; }
 		#online-room label { margin: 0 0 4px; }
+		.online-pairing { display: grid; gap: 10px; align-items: start; }
+		.online-qr { margin: 4px 0 0; min-width: 0; text-align: center; }
+		.online-qr canvas { display: block; width: 16rem; max-width: 100%; height: auto; margin: 0 auto; image-rendering: pixelated; }
+		.online-qr figcaption { margin-top: 7px; font-size: .88rem; color: #e6d7ef; }
+		#online-room { margin-top: 10px; }
+		#online-scan-video { display: block; width: min(100%, 24rem); height: min(45vh, 18rem); margin: 0 auto; border: 2px solid #57eddf; background: #100c1b; object-fit: contain; }
+		#online-lobby[data-scanning] :is(#online-host-panel, #online-join-panel, #online-back, #online-status) { display: none; }
+		@media (min-width: 620px) {
+			#online-lobby { width: min(calc(100% - 28px), 38rem); }
+			.online-pairing[data-with-qr] { grid-template-columns: minmax(0, 43%) minmax(0, 1fr); gap: 14px; }
+		}
 	</style>
 </head>
 <body>
@@ -122,45 +133,72 @@
 		</section>
 		<section id="online-host-panel" hidden>
 			<div id="online-host-content" hidden>
-				<p id="online-host-help">Send your friend the invite. Keep this game open until they connect.</p>
-				<div id="online-room" hidden>
-					<div><label for="online-room-code">Room code</label><output id="online-room-code"></output></div>
-					<button type="button" id="online-copy-room">Copy room code</button>
-				</div>
-				<details id="online-manual" open>
-					<summary id="online-manual-summary" hidden>Invite link and answer codes</summary>
-					<label for="online-invite">Your invite code</label>
-					<textarea id="online-invite" readonly rows="2" spellcheck="false"></textarea>
-					<div class="online-actions">
-						<button type="button" id="online-copy-link">Copy invite link</button>
-						<button type="button" id="online-copy-invite" class="secondary">Copy invite code</button>
+				<p id="online-host-help">Have your friend scan the invite with their phone camera. Keep this game open.</p>
+				<div id="online-host-pairing" class="online-pairing">
+					<figure class="online-qr" id="online-invite-qr-panel" hidden>
+						<canvas id="online-invite-qr" role="img" aria-label="Invite QR code"></canvas>
+						<figcaption>Invite QR code</figcaption>
+					</figure>
+					<div id="online-manual">
+						<div class="online-actions">
+							<button type="button" id="online-scan-reply" hidden>Scan reply QR</button>
+							<button type="button" id="online-copy-link" class="secondary">Copy invite link</button>
+							<button type="button" id="online-copy-invite" class="secondary">Copy invite code</button>
+						</div>
+						<label id="online-invite-link-label" for="online-invite-link" hidden>Your invite link</label>
+						<textarea id="online-invite-link" readonly rows="2" spellcheck="false" hidden></textarea>
+						<label id="online-invite-label" for="online-invite" hidden>Your invite code</label>
+						<textarea id="online-invite" readonly rows="2" spellcheck="false" hidden></textarea>
+						<form id="online-connect-form">
+							<label for="online-host-answer">Paste your friend’s reply code</label>
+							<textarea id="online-host-answer" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" required></textarea>
+							<div class="online-actions"><button type="submit" id="online-connect">Connect</button></div>
+						</form>
+						<div id="online-room" hidden>
+							<div><label for="online-room-code">Room code</label><output id="online-room-code"></output></div>
+							<button type="button" id="online-copy-room" class="secondary">Copy room code</button>
+						</div>
 					</div>
-					<form id="online-connect-form">
-						<label for="online-host-answer">Paste your friend’s answer</label>
-						<textarea id="online-host-answer" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" required></textarea>
-						<div class="online-actions"><button type="submit" id="online-connect">Connect</button></div>
-					</form>
-				</details>
+				</div>
 			</div>
 		</section>
 		<section id="online-join-panel" hidden>
 			<form id="online-join-form">
+				<div class="online-actions"><button type="button" id="online-scan-invite" hidden>Scan invite QR</button></div>
 				<label for="online-join-invite" id="online-join-label">Paste your friend’s invite link or code</label>
 				<textarea id="online-join-invite" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" required></textarea>
 				<div class="online-actions"><button type="submit" id="online-join-submit">Join</button></div>
 			</form>
 			<div id="online-answer-panel" hidden>
-				<p id="online-answer-help">Send this answer to the host. Keep this game open while they connect.</p>
-				<label for="online-answer">Your answer code</label>
-				<textarea id="online-answer" readonly rows="2" spellcheck="false"></textarea>
-				<div class="online-actions"><button type="button" id="online-copy-answer">Copy answer code</button></div>
+				<p id="online-answer-help">Ask the host to scan your reply in the game. Keep this game open.</p>
+				<div id="online-answer-pairing" class="online-pairing">
+					<figure class="online-qr" id="online-answer-qr-panel" hidden>
+						<canvas id="online-answer-qr" role="img" aria-label="Reply QR code"></canvas>
+						<figcaption>Reply QR code</figcaption>
+					</figure>
+					<div>
+						<label for="online-answer">Your reply code</label>
+						<textarea id="online-answer" readonly rows="2" spellcheck="false"></textarea>
+						<div class="online-actions"><button type="button" id="online-copy-answer">Copy reply code</button></div>
+					</div>
+				</div>
 			</div>
+		</section>
+		<section id="online-scan-panel" hidden>
+			<p id="online-scan-label" role="status"></p>
+			<video id="online-scan-video" aria-label="QR camera preview" playsinline muted autoplay></video>
+			<div class="online-actions"><button type="button" id="online-scan-cancel" class="secondary">Stop camera</button></div>
 		</section>
 		<p id="online-status" class="online-status" role="status"></p>
 		<p id="online-error" class="online-error" role="alert"></p>
 		<button type="button" id="online-back" class="secondary" hidden>Back</button>
 	</dialog>
 	<script src="rtc.js"></script>
+	<script src="vendor/fflate.js"></script>
+	<script src="vendor/qrcode-generator.js"></script>
+	<script src="pairing-qr.js"></script>
+	<script src="vendor/jsQR.js"></script>
+	<script src="qr-scanner.js"></script>
 	<script src="online-lobby.js"></script>
 	<script src="$GODOT_URL"></script>
 	<script>
