@@ -62,7 +62,6 @@ var projectiles: Array[Dictionary] = []
 var score := [0, 0]
 var hearts := [MAX_HEARTS, MAX_HEARTS]
 var point_winner := -1
-var hits_this_throw := 0
 var loaded := ["", ""]
 var turn := 0
 var round_number := 1
@@ -103,7 +102,6 @@ func new_round() -> void:
 	loaded = ["", ""]
 	hearts = [MAX_HEARTS, MAX_HEARTS]
 	point_winner = -1
-	hits_this_throw = 0
 	accumulator = 0.0
 	slow = 0.0
 	message = ""
@@ -214,7 +212,6 @@ func _collapse_roofs() -> void:
 func throw() -> void:
 	if phase != "aim":
 		return
-	hits_this_throw = 0
 	var kind: String = loaded[turn]
 	loaded[turn] = ""
 	phase = "flight"
@@ -353,10 +350,6 @@ func _step() -> void:
 		countdown = 0.65
 
 func _record_hit(victim: int, at: Vector2) -> bool:
-	var mask := 1 << victim
-	if (hits_this_throw & mask) != 0:
-		return false
-	hits_this_throw |= mask
 	hearts[victim] -= 1
 	if hearts[victim] > 0:
 		message = "%s HIT! %d LEFT" % [_fighter_name(victim), hearts[victim]]

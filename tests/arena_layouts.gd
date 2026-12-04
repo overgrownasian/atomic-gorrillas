@@ -23,7 +23,7 @@ func _initialize() -> void:
 	_test_destructible_cover(sim)
 	_test_three_hit_levels(sim)
 	print("All four districts block shallow shots and allow lobs from both sides at every tested wind.")
-	print("Three-hit levels, split-shot damage limits, and match progression passed.")
+	print("Three-hit levels, damage per banana, and match progression passed.")
 	quit()
 
 func _reaches_target(sim: Duel, degrees: float, force: float, target: Vector2) -> bool:
@@ -57,29 +57,45 @@ func _test_destructible_cover(sim: Duel) -> void:
 func _test_three_hit_levels(sim: Duel) -> void:
 	sim.start(false, 1)
 	assert(sim.hearts == [3, 3])
-	_impact_throw(sim, [1, 1, 0])
-	assert(sim.hearts == [2, 2], "A throw can take at most one heart from each gorilla")
+	_impact_throw(sim, [1], "MEGA")
+	assert(sim.hearts == [3, 2], "A Mega banana takes one heart")
 	assert(sim.phase == "settle" and sim.score == [0, 0])
 	var crater_count := sim.holes.size()
 	_impact_throw(sim, [1])
-	assert(sim.hearts == [2, 1] and sim.phase == "settle")
+	assert(sim.hearts == [3, 1] and sim.phase == "settle")
 	assert(crater_count > 0 and sim.holes.size() >= crater_count, "Damage must persist between hits")
 	_impact_throw(sim, [1])
-	assert(sim.hearts == [2, 0] and sim.phase == "round" and sim.score == [1, 0])
+	assert(sim.hearts == [3, 0] and sim.phase == "round" and sim.score == [1, 0])
+
 	sim.round_number += 1
 	sim.new_round()
 	assert(sim.hearts == [3, 3] and sim.score == [1, 0] and sim.holes.is_empty())
-	sim.score[0] = Duel.LEVELS_TO_WIN - 1
-	sim.hearts[1] = 1
+	_impact_throw(sim, [1, 1, 1], "CLUSTER")
+	assert(sim.hearts == [3, 0] and sim.phase == "round" and sim.score == [2, 0],
+		"Three bananas from one Cluster throw can win the level")
+
+	sim.round_number += 1
+	sim.new_round()
+	sim.throw()
+	sim.projectiles[0].at = sim.gates[0]
+	sim.projectiles[0].speed = Vector2.ZERO
+	sim._step()
+	_land_projectiles(sim, [1, 1])
+	assert(sim.hearts == [3, 1] and sim.phase == "settle", "Both bananas from a split damage the target")
 	_impact_throw(sim, [1])
 	assert(sim.phase == "match" and sim.score[0] == Duel.LEVELS_TO_WIN)
 
-func _impact_throw(sim: Duel, victims: Array[int]) -> void:
+func _impact_throw(sim: Duel, victims: Array[int], upgrade := "") -> void:
 	sim.begin_turn()
+	sim.loaded[sim.turn] = upgrade
 	sim.throw()
-	sim.projectiles.clear()
-	for victim in victims:
-		var banana := sim._banana(sim.player_center(victim), Vector2.ZERO, 0, false)
+	_land_projectiles(sim, victims)
+
+func _land_projectiles(sim: Duel, victims: Array[int]) -> void:
+	assert(sim.projectiles.size() == victims.size())
+	for i in victims.size():
+		var banana := sim.projectiles[i]
+		banana.at = sim.player_center(victims[i])
+		banana.speed = Vector2.ZERO
 		banana.age = 0.3
-		sim.projectiles.append(banana)
 	sim._step()
