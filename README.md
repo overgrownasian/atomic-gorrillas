@@ -8,8 +8,14 @@ A pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5
 - Airborne crates and cyan **×2** gates move to new locations each round. Fly through a gate to split a shot. Hit a gold **M** crate for bigger blasts or a pink **C** crate for three-banana throws. Both upgrades can stack and stay active for the rest of the round.
 - Each gorilla starts a level with three hearts. Each banana that hits takes one heart, including bananas from Split and Cluster throws. A gorilla falls when it loses its footing and loses the level if it falls off-screen.
 - Earn 100 points per solo level win. The run continues until the CPU wins a level. Enter three initials if you place in the local Top 10. The High Scores board saves on this browser or device.
-- Local versus is best of five levels, with the first player to win three taking the match.
+- Local and online versus are best of five levels, with the first player to win three taking the match.
 - Bananas trigger a tight slow-motion close-up when they fly toward a nearby gorilla. Settings let you turn off bullet time and the last-shot trail or mute the arcade sound effects.
+
+## Online versus
+
+Open the web game on two devices that can reach each other, usually on the same Wi-Fi network. Choose **Online VS**. The host selects **Host** and shares the invite link. The guest opens it, joins, and sends the answer code back. The host pastes the answer to start the match. Both players choose **Next Level** between levels.
+
+The host plays Pink and runs the match. The guest plays Cyan. The browsers exchange turns and updates over a direct WebRTC data channel. To add six-character rooms, deploy the optional [room-code service](signaling/README.md) and set `ATOMIC_GORILLAS_SIGNALING_URL` for the web export.
 
 ## Run locally
 

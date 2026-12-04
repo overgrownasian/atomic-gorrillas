@@ -8,6 +8,7 @@
 	<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 	<meta name="apple-mobile-web-app-title" content="Atomic Gorillas">
 	<meta name="description" content="Atomic Gorillas. A pixel-art rooftop artillery game from Overgrownasian Studios.">
+	<meta name="atomic-gorillas-signaling" content="">
 	<title>Atomic Gorillas</title>
 	<link rel="icon" href="icon.svg" type="image/svg+xml">
 	<link rel="manifest" href="manifest.webmanifest">
@@ -36,6 +37,60 @@
 		progress { width: 150px; height: 7px; accent-color: #ffda46; }
 		#notice { position: absolute; bottom: 5%; max-width: min(92vw, 34rem); padding: 1rem 1.25rem; text-align: center; background: #311e49; border: 2px solid #ff398c; }
 		button { padding: .65rem 1.1rem; color: #110d1d; background: #ffda46; border: 0; font: inherit; font-weight: 800; cursor: pointer; }
+		#online-lobby {
+			width: min(calc(100% - 28px), 29rem);
+			max-height: min(calc(100% - 28px), 44rem);
+			max-height: min(calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 28px), 44rem);
+			padding: clamp(13px, 4vw, 24px);
+			overflow: auto;
+			overscroll-behavior: contain;
+			background: #1f1630;
+			border: 1px solid #715287;
+			border-top: 4px solid #ffda46;
+			box-shadow: 5px 5px 0 #100c1b;
+			color: #fff4dc;
+		}
+		#online-lobby:not([open]) { display: none; }
+		#online-lobby::backdrop { background: #100c1be8; }
+		#online-lobby[data-fallback][open] { display: block; position: fixed; inset: 0; z-index: 5; height: max-content; margin: auto; }
+		#online-overlay { position: fixed; inset: 0; z-index: 4; background: #100c1be8; }
+		#online-overlay[hidden] { display: none; }
+		#online-lobby [hidden] { display: none; }
+		.online-heading { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+		.online-heading h1 { margin: 0; color: #fff4dc; font-size: clamp(1.45rem, 6vw, 1.95rem); line-height: 1.05; letter-spacing: -.025em; }
+		#online-lobby p { margin: 12px 0; line-height: 1.4; color: #e6d7ef; }
+		#online-lobby label { display: block; margin: 12px 0 5px; font-weight: 800; }
+		#online-lobby button { min-height: 44px; min-width: 44px; padding: 8px 13px; border: 1px solid #ffea83; }
+		#online-lobby button.secondary { color: #fff4dc; background: #160f25; border-color: #705386; }
+		#online-lobby button:disabled { opacity: .48; cursor: default; }
+		#online-lobby button:focus-visible, #online-lobby textarea:focus-visible, #online-lobby summary:focus-visible {
+			outline: 2px solid #57eddf;
+			outline-offset: 2px;
+		}
+		#online-lobby textarea {
+			display: block;
+			width: 100%;
+			min-height: 54px;
+			max-height: 10rem;
+			resize: vertical;
+			padding: 9px 10px;
+			border: 1px solid #8766a0;
+			border-radius: 0;
+			background: #100c1b;
+			color: #fff4dc;
+			font: 1rem/1.35 ui-monospace, monospace;
+			overflow-wrap: anywhere;
+		}
+		#online-lobby summary { min-height: 44px; padding: 11px 0; color: #57eddf; font-weight: 800; cursor: pointer; }
+		#online-lobby form + p { margin-bottom: 0; }
+		.online-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+		.online-actions > button { flex: 1 1 auto; }
+		#online-lobby .online-status:empty, #online-lobby .online-error:empty { margin: 0; }
+		#online-lobby .online-status { color: #57eddf; }
+		#online-lobby .online-error { color: #ff93be; }
+		#online-room-code { color: #57eddf; font: 800 1.7rem ui-monospace, monospace; letter-spacing: .12em; }
+		#online-room { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; padding: 10px; background: #100c1b; }
+		#online-room label { margin: 0 0 4px; }
 	</style>
 </head>
 <body>
@@ -52,6 +107,61 @@
 		<div id="loading" role="status">LOADING GAME <progress id="progress" aria-label="Download progress"></progress></div>
 		<div id="notice" hidden role="alert"><p id="error"></p><button type="button" id="retry">Reload game</button></div>
 	</div>
+	<div id="online-overlay" aria-hidden="true" hidden></div>
+	<dialog id="online-lobby" role="dialog" aria-modal="true" aria-labelledby="online-title">
+		<header class="online-heading">
+			<h1 id="online-title" tabindex="-1">Online match</h1>
+			<button type="button" id="online-cancel" class="secondary">Cancel</button>
+		</header>
+		<section id="online-choose">
+			<p>Play against a friend on the same local network.</p>
+			<div class="online-actions">
+				<button type="button" id="online-host">Host match</button>
+				<button type="button" id="online-join" class="secondary">Join match</button>
+			</div>
+		</section>
+		<section id="online-host-panel" hidden>
+			<div id="online-host-content" hidden>
+				<p id="online-host-help">Send your friend the invite. Keep this game open until they connect.</p>
+				<div id="online-room" hidden>
+					<div><label for="online-room-code">Room code</label><output id="online-room-code"></output></div>
+					<button type="button" id="online-copy-room">Copy room code</button>
+				</div>
+				<details id="online-manual" open>
+					<summary id="online-manual-summary" hidden>Invite link and answer codes</summary>
+					<label for="online-invite">Your invite code</label>
+					<textarea id="online-invite" readonly rows="2" spellcheck="false"></textarea>
+					<div class="online-actions">
+						<button type="button" id="online-copy-link">Copy invite link</button>
+						<button type="button" id="online-copy-invite" class="secondary">Copy invite code</button>
+					</div>
+					<form id="online-connect-form">
+						<label for="online-host-answer">Paste your friend’s answer</label>
+						<textarea id="online-host-answer" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" required></textarea>
+						<div class="online-actions"><button type="submit" id="online-connect">Connect</button></div>
+					</form>
+				</details>
+			</div>
+		</section>
+		<section id="online-join-panel" hidden>
+			<form id="online-join-form">
+				<label for="online-join-invite" id="online-join-label">Paste your friend’s invite link or code</label>
+				<textarea id="online-join-invite" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" required></textarea>
+				<div class="online-actions"><button type="submit" id="online-join-submit">Join</button></div>
+			</form>
+			<div id="online-answer-panel" hidden>
+				<p id="online-answer-help">Send this answer to the host. Keep this game open while they connect.</p>
+				<label for="online-answer">Your answer code</label>
+				<textarea id="online-answer" readonly rows="2" spellcheck="false"></textarea>
+				<div class="online-actions"><button type="button" id="online-copy-answer">Copy answer code</button></div>
+			</div>
+		</section>
+		<p id="online-status" class="online-status" role="status"></p>
+		<p id="online-error" class="online-error" role="alert"></p>
+		<button type="button" id="online-back" class="secondary" hidden>Back</button>
+	</dialog>
+	<script src="rtc.js"></script>
+	<script src="online-lobby.js"></script>
 	<script src="$GODOT_URL"></script>
 	<script>
 		const loadStart = performance.now();
@@ -177,6 +287,7 @@
 				canvas.textContent = "";
 				gameSemantics.hidden = false;
 				canvas.focus({ preventScroll: true });
+				window.AtomicGorillasOnline?.openFromInviteLink();
 			}, Math.max(0, 850 - (performance.now() - loadStart)));
 		}).catch(onError);
 	</script>

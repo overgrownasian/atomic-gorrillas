@@ -94,6 +94,8 @@ var turn := 0
 var round_number := 1
 var difficulty := 1
 var solo := true
+var local_side := -1
+var online_waiting := false
 var cpu_has_thrown := false
 var wind := 0.0
 var phase := "idle"
@@ -111,13 +113,15 @@ var accumulator := 0.0
 func start(is_solo: bool, level: int, opening_district := 0) -> void:
 	random.randomize()
 	solo = is_solo
+	local_side = -1
+	online_waiting = false
 	difficulty = level
 	score = [0, 0]
 	round_number = 1
 	first_district = opening_district
 	new_round()
 
-func new_round() -> void:
+func new_round(spawn_pickups := true) -> void:
 	district = posmod(first_district + round_number - 1, LAYOUTS.size())
 	var layout: Dictionary = LAYOUTS[district]
 	buildings.clear()
@@ -168,7 +172,11 @@ func new_round() -> void:
 	if layout.has("perches"):
 		for fighter in 2:
 			_add_perch(fighter)
-	_spawn_air_items()
+	if spawn_pickups:
+		_spawn_air_items()
+	else:
+		gates.clear()
+		upgrades.clear()
 	turn = (round_number - 1) % 2
 	begin_turn()
 
@@ -195,7 +203,7 @@ func is_cpu() -> bool:
 	return solo and turn == 1
 
 func can_aim() -> bool:
-	return phase == "aim" and not is_cpu()
+	return phase == "aim" and not is_cpu() and (local_side < 0 or (turn == local_side and not online_waiting))
 
 func solo_lost() -> bool:
 	return solo and phase == "match" and point_winner == 1

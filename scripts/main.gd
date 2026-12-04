@@ -4,6 +4,8 @@ const Duel = preload("res://scripts/duel.gd")
 const Arena = preload("res://scripts/arena.gd")
 const HighScores = preload("res://scripts/high_scores.gd")
 const WebAccessibility = preload("res://scripts/web_accessibility.gd")
+const OnlineTransport = preload("res://scripts/online_transport.gd")
+const OnlineMatch = preload("res://scripts/online_match.gd")
 const REACTOR := preload("res://assets/reactor.webp")
 const MASCOT := preload("res://assets/mascot.webp")
 const DISPLAY := preload("res://assets/display.ttf")
@@ -31,6 +33,9 @@ var duel := Duel.new()
 var arena := Arena.new()
 var high_scores := HighScores.new()
 var web_access := WebAccessibility.new()
+var online_transport := OnlineTransport.new()
+var online: OnlineMatch
+var connection_notice := ""
 var feed := SubViewport.new()
 var screen := Vector2(1200, 820)
 var ui_scale := 1.0
@@ -86,6 +91,10 @@ func _ready() -> void:
 	feed.add_child(arena)
 	duel.cue.connect(_play)
 	web_access.attach(_action, _web_set_aim)
+	online_transport.connected.connect(_start_online)
+	online_transport.packet_received.connect(_receive_online_packet)
+	online_transport.disconnected.connect(_online_connection_ended)
+	online_transport.attach()
 	_load_settings()
 	high_scores.load_scores()
 	_build_audio()
@@ -108,11 +117,14 @@ func _resize() -> void:
 	queue_redraw()
 
 func _process(delta: float) -> void:
-	arena.paused = not dialog.is_empty() or page != "duel"
+	arena.paused = page != "duel" or (online == null and not dialog.is_empty())
+	if online != null:
+		online.advance(minf(delta, 0.05))
 	if not arena.paused:
-		duel.advance(minf(delta, 0.05))
+		if online == null:
+			duel.advance(minf(delta, 0.05))
 		pull_notice_time = maxf(0.0, pull_notice_time - delta)
-		if not duel.solo and duel.can_aim() and duel.turn != last_local_turn:
+		if online == null and not duel.solo and duel.can_aim() and duel.turn != last_local_turn:
 			last_local_turn = duel.turn
 			pass_pending = true
 	if _show_game_over():
@@ -123,8 +135,8 @@ func _process(delta: float) -> void:
 			game_over_remaining = maxf(0.0, game_over_remaining - minf(delta, 0.05))
 			if game_over_remaining <= 0.0:
 				_action("confirm_home")
-	arena.show_guide = (not arena.pull.is_zero_approx() if arena.holding else manual_aim or keyboard_aim)
-	arena.show_pull_hint = page == "duel" and dialog.is_empty() and duel.can_aim() and not learned_pull[duel.turn] and not arena.holding and not manual_aim and not keyboard_aim
+	arena.show_guide = _can_aim() and (not arena.pull.is_zero_approx() if arena.holding else manual_aim or keyboard_aim)
+	arena.show_pull_hint = page == "duel" and dialog.is_empty() and _can_aim() and not learned_pull[duel.turn] and not arena.holding and not manual_aim and not keyboard_aim
 	queue_redraw()
 
 func _draw() -> void:
@@ -152,11 +164,16 @@ func _draw() -> void:
 			if qualifying_rank >= 0:
 				status += " Rank %d. Enter three initials." % (qualifying_rank + 1)
 		elif not dialog.is_empty():
-			heading = {"help": "How to play", "settings": "Settings", "scores": "High scores", "leave": "Leave this match?"}.get(dialog, heading)
+			heading = {"help": "How to play", "settings": "Settings", "scores": "High scores", "leave": "Leave this match?",
+				"online_connecting": "Connecting", "online_lost": "Connection ended"}.get(dialog, heading)
+			if dialog == "online_lost":
+				status = connection_notice
 		elif page == "duel":
 			heading = Arena.DISTRICTS[duel.district][0]
 			var lines := _match_status()
 			var sentences := PackedStringArray([lines[0]])
+			if online != null:
+				sentences.append("You are " + duel.fighter_name(online.side))
 			if lines.size() > 1 and lines[0] != "RELEASE TO THROW":
 				sentences.append(lines[1])
 			sentences.append("Pink %d hearts. %s %d hearts." % [duel.hearts[0], duel.fighter_name(1), duel.hearts[1]])
@@ -178,6 +195,9 @@ func _clear_controls() -> void:
 
 func _show_game_over() -> bool:
 	return page == "duel" and duel.solo_lost() and duel.slow <= 0.0
+
+func _can_aim() -> bool:
+	return duel.can_aim() if online == null else online.can_aim()
 
 func _header(left: float, width: float) -> void:
 	var top := 15.0
@@ -266,9 +286,12 @@ func _menu_card(rect: Rect2) -> void:
 	_label("Pick your fight", Vector2(x, y + (45 if portrait else 55)), 39 if portrait else 46, CREAM, DISPLAY)
 	var toggle_y := y + (57.0 if portrait else 75.0)
 	var toggle_height := _tap_height()
-	var half := (w - 8) * 0.5
-	_button("solo", Rect2(x, toggle_y, half, toggle_height), "SOLO VS CPU", GOLD if mode == 0 else INK, INK if mode == 0 else CREAM, 18)
-	_button("versus", Rect2(x + half + 8, toggle_y, half, toggle_height), "LOCAL VS", GOLD if mode == 1 else INK, INK if mode == 1 else CREAM, 18)
+	var mode_width := (w - 16) / 3.0 if online_transport.available else (w - 8) * 0.5
+	var solo_label := "SOLO" if online_transport.available else "SOLO VS CPU"
+	_button("solo", Rect2(x, toggle_y, mode_width, toggle_height), solo_label, GOLD if mode == 0 else INK, INK if mode == 0 else CREAM, 18)
+	_button("versus", Rect2(x + mode_width + 8, toggle_y, mode_width, toggle_height), "LOCAL VS", GOLD if mode == 1 else INK, INK if mode == 1 else CREAM, 18)
+	if online_transport.available:
+		_button("online", Rect2(x + 2 * (mode_width + 8), toggle_y, mode_width, toggle_height), "ONLINE VS", INK, CYAN, 18)
 	var label_y := toggle_y + toggle_height + 20.0
 	if mode == 0:
 		_label("CPU DIFFICULTY", Vector2(x, label_y), 9, MUTED, PIXEL)
@@ -340,13 +363,20 @@ func _match(left: float, width: float) -> void:
 	_center(Arena.DISTRICTS[duel.district][0].to_upper(), Vector2(center_x, y + tap * 0.47), 23 if portrait else 26, CREAM, DISPLAY)
 	_center("%s  ·  WIND %s %02d" % [level_label, wind_arrow, absi(int(duel.wind))], Vector2(center_x, y + tap * 0.81), 12 if portrait else 13, GOLD)
 	var pink_score: int = duel.solo_points() if duel.solo else duel.score[0]
+	var pink_label := "PINK  %d" % pink_score
+	var rival_label := rival if duel.solo else "%d  %s" % [duel.score[1], rival]
+	if online != null:
+		if online.side == 0:
+			pink_label = "YOU  %d" % pink_score
+		else:
+			rival_label = "%d  YOU" % duel.score[1]
 	if portrait:
 		draw_line(Vector2(x + 12, y + tap), Vector2(right - 12, y + tap), LINE)
-		_draw_fighter_score(0, "PINK  %d" % pink_score, Vector2(x + 15, y + tap + 31.0))
-		_draw_fighter_score(1, rival if duel.solo else "%d  %s" % [duel.score[1], rival], Vector2(right - 15, y + tap + 31.0))
+		_draw_fighter_score(0, pink_label, Vector2(x + 15, y + tap + 31.0))
+		_draw_fighter_score(1, rival_label, Vector2(right - 15, y + tap + 31.0))
 	else:
-		_draw_fighter_score(0, "PINK  %d" % pink_score, Vector2(x + nav_width + 16, y + tap * 0.44))
-		_draw_fighter_score(1, rival if duel.solo else "%d  %s" % [duel.score[1], rival], Vector2(right - nav_width - 16, y + tap * 0.44))
+		_draw_fighter_score(0, pink_label, Vector2(x + nav_width + 16, y + tap * 0.44))
+		_draw_fighter_score(1, rival_label, Vector2(right - nav_width - 16, y + tap * 0.44))
 
 	draw_texture_rect(feed.get_texture(), battlefield, false)
 	draw_rect(battlefield, LINE, false, 2)
@@ -414,10 +444,10 @@ func _match_controls(rect: Rect2, tap: float) -> void:
 	var slider_w := (row_w - throw_w - pad * 2.0) * 0.5
 	_slider("angle", Rect2(row_x, row_y + 2.0, slider_w, tap), "ANGLE", duel.angle, Duel.MIN_ANGLE, Duel.MAX_ANGLE)
 	_slider("power", Rect2(row_x + slider_w + pad, row_y + 2.0, slider_w, tap), "POWER", duel.power, Duel.MIN_POWER, Duel.MAX_POWER)
-	_button("throw", Rect2(row_x + (slider_w + pad) * 2.0, row_y + 2.0, throw_w, tap), "THROW", GOLD if duel.can_aim() else LINE, INK if duel.can_aim() else MUTED, 23)
+	_button("throw", Rect2(row_x + (slider_w + pad) * 2.0, row_y + 2.0, throw_w, tap), "THROW", GOLD if _can_aim() else LINE, INK if _can_aim() else MUTED, 23)
 
 func _match_status() -> PackedStringArray:
-	if duel.can_aim():
+	if _can_aim():
 		if arena.holding and not arena.pull.is_zero_approx():
 			return PackedStringArray(["RELEASE TO THROW", "%s°  ·  %s%% POWER" % [roundi(duel.angle), roundi(duel.power)]])
 		if pull_notice_time > 0.0:
@@ -426,11 +456,17 @@ func _match_status() -> PackedStringArray:
 			return PackedStringArray(["PASS TO " + duel.fighter_name(duel.turn), "Pull back and down to aim."])
 		if not learned_pull[duel.turn] and not manual_aim:
 			return PackedStringArray(["PULL BACK & DOWN", "Drag anywhere, then release."])
+		if online != null:
+			return PackedStringArray(["YOUR TURN", "Drag anywhere to aim."])
 		return PackedStringArray([duel.fighter_name(duel.turn) + "’S TURN", "Drag anywhere to aim."])
 	var detail := duel.message
 	var primary := ""
 	match duel.phase:
-		"aim": primary = "CPU IS AIMING…"
+		"aim":
+			if online != null:
+				primary = "SYNCING TURN…" if duel.turn == online.side else duel.fighter_name(duel.turn) + "'S TURN"
+			else:
+				primary = "CPU IS AIMING…"
 		"flight": primary = "BANANA IN FLIGHT"
 		"settle":
 			primary = "GORILLA FALLING…" if duel.is_falling(0) or duel.is_falling(1) else "NEXT TURN…"
@@ -441,7 +477,7 @@ func _match_status() -> PackedStringArray:
 
 func _match_details() -> PackedStringArray:
 	var details := PackedStringArray()
-	if duel.can_aim() and duel.needs_breach():
+	if _can_aim() and duel.needs_breach():
 		details.append("HIT THE CRACK AGAIN" if duel.breach_stage == 1 else "HIT THE SEAM TWICE")
 	var upgrades := PackedStringArray()
 	if duel.has_upgrade(duel.turn, Duel.Upgrade.MEGA):
@@ -466,7 +502,10 @@ func _round_result(tap: float) -> void:
 	_center(duel.message, card.position + Vector2(card_w / 2.0, 49 if not detail.is_empty() else 60), 34 if portrait else 43, GOLD, DISPLAY)
 	if not detail.is_empty():
 		_center(detail, card.position + Vector2(card_w / 2.0, 75), 17, CREAM)
-	_button("next", Rect2(card.position.x + 16, card.end.y - tap - 15.0, card_w - 32, tap), "PLAY AGAIN" if duel.phase == "match" else "NEXT LEVEL", PINK, INK, 23)
+	var next_label := "PLAY AGAIN" if duel.phase == "match" else "NEXT LEVEL"
+	if online != null and not online.can_next():
+		next_label = "WAITING FOR OPPONENT" if online.wants_next() else "SYNCING…"
+	_button("next", Rect2(card.position.x + 16, card.end.y - tap - 15.0, card_w - 32, tap), next_label, PINK, INK, 23)
 
 func _health_hearts(at: Vector2, hearts: int, color: Color, size: float) -> void:
 	for i in Duel.MAX_HEARTS:
@@ -557,6 +596,9 @@ func _overlay() -> void:
 		return
 	var width := minf(screen.x - 28, 505)
 	var tap := _tap_height()
+	if dialog in ["online_connecting", "online_lost"]:
+		_connection_overlay(width, tap)
+		return
 	var height := 334.0 + tap if dialog == "help" else (135.0 + tap * 2.0 if dialog == "leave" else 119.0 + tap * 4.0)
 	var rect := Rect2((screen - Vector2(width, height)) * 0.5, Vector2(width, height))
 	_panel(rect, PANEL)
@@ -587,6 +629,20 @@ func _overlay() -> void:
 		_button("shot_history", Rect2(x, y + 78 + step * 2.0, width - 40, tap), "LAST SHOT TRAIL    " + ("ON" if show_last_shot else "OFF"), INK, CREAM, 21)
 		_button("close", Rect2(x, rect.end.y - tap - 12.0, width - 40, tap), "DONE", GOLD, INK, 22)
 
+func _connection_overlay(width: float, tap: float) -> void:
+	var connecting := dialog == "online_connecting"
+	var size := Vector2(width, 158.0 + tap)
+	var rect := Rect2((screen - size) * 0.5, size)
+	_panel(rect, PANEL)
+	draw_rect(Rect2(rect.position, Vector2(width, 4)), CYAN)
+	var title := "CONNECTING…" if connecting else "CONNECTION ENDED"
+	var detail := "Checking the link between players." if connecting else connection_notice
+	_center(title, Vector2(rect.get_center().x, rect.position.y + 54), 33, CREAM, DISPLAY)
+	draw_multiline_string(UI, rect.position + Vector2(20, 89), detail, HORIZONTAL_ALIGNMENT_CENTER, width - 40, 17, 3, MUTED)
+	var action := "confirm_home" if connecting else "close"
+	var label := "CANCEL" if connecting else "BACK TO MENU"
+	_button(action, Rect2(rect.position.x + 20, rect.end.y - tap - 14, width - 40, tap), label, GOLD, INK, 22)
+
 func _help_line(number: String, title: String, description: String, x: float, y: float, color: Color) -> void:
 	_label(number, Vector2(x, y - 2), 10, color, PIXEL)
 	_label(title, Vector2(x + 33, y), 21, CREAM, DISPLAY)
@@ -594,7 +650,7 @@ func _help_line(number: String, title: String, description: String, x: float, y:
 
 func _slider(key: String, rect: Rect2, title: String, value: float, lo: float, hi: float) -> void:
 	sliders[key] = rect
-	controls.append({"key": key, "label": title, "rect": rect, "min": lo, "max": hi, "value": value, "disabled": not duel.can_aim()})
+	controls.append({"key": key, "label": title, "rect": rect, "min": lo, "max": hi, "value": value, "disabled": not _can_aim()})
 	_label(title, rect.position + Vector2(0, 17), 19, CREAM)
 	_right("%d%s" % [roundi(value), "°" if key == "angle" else "%"], Vector2(rect.end.x, rect.position.y + 17), 19, GOLD)
 	var track := Rect2(rect.position.x + 5, rect.position.y + 37, rect.size.x - 10, 6)
@@ -609,9 +665,10 @@ func _panel(rect: Rect2, fill: Color) -> void:
 	draw_rect(rect, LINE, false, 1.5)
 
 func _button(key: String, rect: Rect2, title: String, fill: Color, fg: Color, font_size: int, border := LINE) -> void:
-	buttons[key] = rect
 	var hover := rect.has_point(pointer) and (dialog.is_empty() or key in ["close", "dismiss", "sound", "motion", "confirm_home"])
-	var enabled := key != "throw" or duel.can_aim()
+	var enabled := (key != "throw" or _can_aim()) and (key != "next" or online == null or online.can_next())
+	if enabled:
+		buttons[key] = rect
 	var control := {"key": key, "label": title, "rect": rect, "disabled": not enabled}
 	match key:
 		"solo": control.pressed = mode == 0
@@ -728,6 +785,8 @@ func _key(code: Key) -> void:
 	if code == KEY_ESCAPE:
 		if drag == "sling":
 			_cancel_input()
+		elif dialog == "online_connecting":
+			_return_to_menu()
 		elif not dialog.is_empty():
 			dialog = ""
 		elif page == "duel":
@@ -742,7 +801,7 @@ func _key(code: Key) -> void:
 	elif page == "duel":
 		if code in [KEY_SPACE, KEY_ENTER] and duel.phase in ["round", "match"] and duel.slow <= 0.0:
 			_action("next")
-		elif duel.can_aim():
+		elif _can_aim():
 			if code in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
 				keyboard_aim = true
 			match code:
@@ -786,7 +845,7 @@ func _press(at: Vector2) -> void:
 		if buttons[key].has_point(at):
 			drag = "button:" + key
 			return
-	if page != "duel" or not dialog.is_empty() or not duel.can_aim() or not battlefield.has_area():
+	if page != "duel" or not dialog.is_empty() or not _can_aim() or not battlefield.has_area():
 		return
 	for key in sliders:
 		if sliders[key].has_point(at):
@@ -801,10 +860,10 @@ func _press(at: Vector2) -> void:
 func _release(at: Vector2) -> void:
 	_move(at)
 	if drag == "sling":
-		if duel.can_aim() and dialog.is_empty() and not arena.pull.is_zero_approx():
+		if _can_aim() and dialog.is_empty() and not arena.pull.is_zero_approx():
 			_action("throw")
 		else:
-			if duel.can_aim() and dialog.is_empty():
+			if _can_aim() and dialog.is_empty():
 				var pull := _sling_delta(at)
 				var facing := 1.0 if duel.turn == 0 else -1.0
 				var wrong_direction := pull.x * facing > Duel.MIN_PULL * 0.5 or pull.y < -Duel.MIN_PULL * 0.5
@@ -830,7 +889,7 @@ func _cancel_input() -> void:
 
 func _move(at: Vector2) -> void:
 	pointer = at
-	if page != "duel" or not duel.can_aim() or not dialog.is_empty():
+	if page != "duel" or not _can_aim() or not dialog.is_empty():
 		return
 	if drag == "sling":
 		arena.pull = duel.aim_from_pull(_sling_delta(at))
@@ -846,7 +905,7 @@ func _sling_delta(at: Vector2) -> Vector2:
 	return (at - drag_start) / battlefield.size * arena.view_size / arena.camera_zoom
 
 func _web_set_aim(key: String, value: float) -> void:
-	if page != "duel" or not duel.can_aim() or not dialog.is_empty():
+	if page != "duel" or not _can_aim() or not dialog.is_empty():
 		return
 	pass_pending = false
 	if key == "angle":
@@ -857,6 +916,83 @@ func _web_set_aim(key: String, value: float) -> void:
 func _can_retry() -> bool:
 	return mode == 0 and retry_district >= 0 and difficulty == retry_difficulty
 
+func _reset_match_ui() -> void:
+	keyboard_aim = false
+	keyboard_focus = ""
+	learned_pull = [false, false]
+	pull_notice_time = 0.0
+	pass_pending = false
+	game_over_remaining = GAME_OVER_SECONDS
+	game_over_ready = false
+	qualifying_rank = -1
+	initials = [0, 0, 0]
+	active_initial = 0
+	score_save_failed = false
+
+func _enter_arena() -> void:
+	last_local_turn = duel.turn
+	arena.reset_view()
+	feed.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	page = "duel"
+	_resize()
+
+func _return_to_menu() -> void:
+	if page == "duel" and duel.solo_lost():
+		retry_district = starting_district
+		retry_difficulty = duel.difficulty
+	if online != null:
+		online = null
+		duel.local_side = -1
+		online_transport.close()
+	page = "menu"
+	dialog = ""
+	keyboard_focus = ""
+	feed.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_resize()
+
+func _start_online(is_host: bool) -> void:
+	if online != null:
+		return
+	if page != "menu":
+		online_transport.close()
+		return
+	dialog = "online_connecting"
+	_cancel_input()
+	online = OnlineMatch.new()
+	online.send_packet.connect(_send_online_packet)
+	online.round_started.connect(_online_round_started)
+	online.failed.connect(_online_connection_ended)
+	if is_host:
+		starting_district = (starting_district + 1) % Duel.LAYOUTS.size()
+	online.init(duel, is_host, maxi(0, starting_district))
+	online.start()
+
+func _online_round_started() -> void:
+	if page != "duel" or duel.round_number == 1:
+		_reset_match_ui()
+	else:
+		keyboard_aim = false
+		keyboard_focus = ""
+		pull_notice_time = 0.0
+	if dialog == "online_connecting":
+		dialog = ""
+	_enter_arena()
+
+func _send_online_packet(packet: Dictionary) -> void:
+	if not online_transport.send_packet(packet):
+		call_deferred("_online_connection_ended", "The connection to your opponent ended.")
+
+func _receive_online_packet(packet: Dictionary) -> void:
+	if online != null:
+		online.receive(packet)
+
+func _online_connection_ended(reason: String) -> void:
+	if online == null:
+		return
+	connection_notice = reason if not reason.is_empty() and reason.length() <= 128 else "The connection to your opponent ended."
+	_return_to_menu()
+	dialog = "online_lost"
+
 func _action(key: String) -> void:
 	if key != "throw":
 		_play("click", Vector2.ZERO)
@@ -864,7 +1000,11 @@ func _action(key: String) -> void:
 		"help": dialog = "help"
 		"settings": dialog = "settings"
 		"scores": dialog = "scores"
-		"close", "dismiss": dialog = ""
+		"close", "dismiss":
+			if dialog == "online_connecting":
+				_return_to_menu()
+			else:
+				dialog = ""
 		"sound":
 			sound_enabled = not sound_enabled
 			_save_settings()
@@ -879,56 +1019,42 @@ func _action(key: String) -> void:
 			_save_settings()
 		"solo": mode = 0
 		"versus": mode = 1
+		"online":
+			if page == "menu" and online == null:
+				online_transport.open_lobby()
 		"manual":
 			manual_aim = not manual_aim
 			pass_pending = false
 		"play":
-			keyboard_aim = false
-			keyboard_focus = ""
-			learned_pull = [false, false]
-			pull_notice_time = 0.0
-			pass_pending = false
-			game_over_remaining = GAME_OVER_SECONDS
-			game_over_ready = false
-			qualifying_rank = -1
-			initials = [0, 0, 0]
-			active_initial = 0
-			score_save_failed = false
+			_reset_match_ui()
 			starting_district = retry_district if _can_retry() else (starting_district + 1) % Duel.LAYOUTS.size()
 			retry_district = -1
 			duel.start(mode == 0, difficulty, starting_district)
-			last_local_turn = duel.turn
-			arena.reset_view()
-			feed.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-			page = "duel"
-			_resize()
+			_enter_arena()
 		"home":
 			if duel.phase == "match":
 				_action("confirm_home")
 			else:
 				dialog = "leave"
-		"confirm_home":
-			if page == "duel" and duel.solo_lost():
-				retry_district = starting_district
-				retry_difficulty = duel.difficulty
-			page = "menu"
-			dialog = ""
-			keyboard_focus = ""
-			feed.render_target_update_mode = SubViewport.UPDATE_DISABLED
-			_resize()
+		"confirm_home": _return_to_menu()
 		"throw":
-			if duel.can_aim():
+			if _can_aim():
+				if online != null and not online.request_throw():
+					return
 				keyboard_aim = false
 				learned_pull[duel.turn] = true
 				pass_pending = false
 				pull_notice_time = 0.0
-				duel.throw()
+				if online == null:
+					duel.throw()
 		"save_score":
 			_save_high_score()
 		"skip_score":
 			_action("confirm_home")
 		"next":
-			if duel.solo_lost():
+			if online != null:
+				online.request_next()
+			elif duel.solo_lost():
 				_action("confirm_home")
 			elif duel.phase == "match":
 				_action("play")

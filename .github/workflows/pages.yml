@@ -36,6 +36,8 @@ jobs:
           unzip -ojq "$RUNNER_TEMP/templates.zip" 'templates/web_nothreads_release.zip' -d "$template_dir"
           echo "GODOT_BIN=$RUNNER_TEMP/${base}_linux.x86_64" >> "$GITHUB_ENV"
       - name: Export Web
+        env:
+          ATOMIC_GORILLAS_SIGNALING_URL: ${{ vars.ATOMIC_GORILLAS_SIGNALING_URL }}
         run: scripts/export-web.sh
       - uses: actions/upload-pages-artifact@v3
         with:

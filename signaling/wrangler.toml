@@ -1,0 +1,14 @@
+name = "atomic-gorillas-signaling"
+main = "worker.mjs"
+compatibility_date = "2025-04-17"
+
+[vars]
+ALLOWED_ORIGINS = "https://overgrownasian.github.io"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]

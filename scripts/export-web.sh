@@ -9,5 +9,6 @@ output="$(cd "$output" && pwd)"
 "$engine" --headless --path . --export-release Web "$output/index.html"
 python3 web/pack-web.py "$output"
 cp assets/studio-splash.png web/icon.svg web/manifest.webmanifest \
-   web/apple-touch-icon.png web/icon-192.png web/icon-512.png "$output/"
+   web/apple-touch-icon.png web/icon-192.png web/icon-512.png \
+   web/rtc.js web/online-lobby.js "$output/"
 touch "$output/.nojekyll"
