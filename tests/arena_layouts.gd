@@ -29,6 +29,7 @@ func _initialize() -> void:
 	_test_air_item_spawns(sim)
 	_test_round_upgrades(sim)
 	_test_cover_and_breaching(sim)
+	_test_terrain_tactics(sim)
 	_test_falling(sim)
 	_test_bullet_time(sim)
 	_test_match_formats(sim)
@@ -38,6 +39,7 @@ func _initialize() -> void:
 	print("Solo Game Over and local best-of-five passed.")
 	print("Reachable randomized air pickups and round-long upgrades passed.")
 	print("Blast shielding and CPU tunneling passed.")
+	print("Marked two-impact seams, drop-away supports, and updraft trajectories passed.")
 	quit()
 
 func _reaches_target(sim: Duel, degrees: float, force: float, target: Vector2) -> bool:
@@ -266,6 +268,80 @@ func _test_cover_and_breaching(sim: Duel) -> void:
 			break
 	assert(not sim.needs_breach(), "The CPU should open a lane in the bulkhead by tunneling")
 	assert(sim.clear_aim(sim.player_center(0), 1) != Vector2.ZERO, "A clear lob becomes available once the cover comes down")
+
+func _test_terrain_tactics(sim: Duel) -> void:
+	sim.slow_motion = false
+	for side in 2:
+		sim.start(false, 1, 2)
+		sim.turn = side
+		sim.wind = 0.0
+		sim.gates.clear()
+		sim.upgrades.clear()
+		var seam_center := sim.breach_seam.get_center()
+		var staging_x := sim.breach_seam.position.x - 4.0 if side == 0 else sim.breach_seam.end.x + 4.0
+		var aim := sim.clear_aim(Vector2(staging_x, seam_center.y))
+		assert(aim != Vector2.ZERO, "Both fighters should be able to aim at the seam")
+		for stage in [1, 2]:
+			_fire_aimed(sim, aim)
+			assert(sim.breach_stage == stage, "Each impact advances the marked wall seam one stage")
+			assert(sim._solid(seam_center) == (stage == 1), "The crack should open only after the follow-up")
+		assert(not sim.needs_breach())
+		assert(sim.clear_aim(sim.player_center(1 - side)) != Vector2.ZERO, "The opened seam makes a new lob possible")
+
+	for fighter in 2:
+		for wind in [-38.0, 0.0, 38.0]:
+			sim.start(false, 1, 2)
+			sim.turn = 1 - fighter
+			sim.wind = wind
+			sim.gates.clear()
+			sim.upgrades.clear()
+			var seam := sim.breach_seam.get_center()
+			sim._blast_terrain(seam, 35.0)
+			sim._blast_terrain(seam, 35.0)
+			var feet := sim.players[fighter]
+			var ledge := sim.buildings[1 if fighter == 0 else 7].position.y
+			var girder: Rect2 = sim.obstacles[3 + fighter * 2].box
+			var staging_x := girder.end.x + 4.0 if fighter == 0 else girder.position.x - 4.0
+			var aim := sim.clear_aim(Vector2(staging_x, girder.get_center().y))
+			assert(aim != Vector2.ZERO and sim._has_footing(feet) and ledge > feet.y)
+			_fire_aimed(sim, aim)
+			assert(sim.is_falling(fighter), "An opposing shot should be able to take out the support")
+			for tick in 160:
+				sim.advance(Duel.STEP)
+			assert(is_equal_approx(sim.players[fighter].y, ledge) and sim.hearts[fighter] == 3,
+				"A dropped perch should still have its lower landing ledge")
+
+	for side in 2:
+		sim.start(false, 1, 0)
+		sim.turn = side
+		sim.wind = 27.0 if side == 0 else -27.0
+		var vent := sim.updraft
+		var seconds := 155 * Duel.STEP
+		var with_lift := sim.trajectory(56.0, 85.0, seconds)
+		sim.updraft = Rect2()
+		var without_lift := sim.trajectory(56.0, 85.0, seconds)
+		assert(with_lift.y < without_lift.y - 4.0, "The steam chute should lift shots from either side")
+		sim.updraft = vent
+		sim.gates.clear()
+		sim.upgrades.clear()
+		sim.terrain.clear()
+		sim.angle = 56.0
+		sim.power = 85.0
+		sim.throw()
+		for tick in 155:
+			sim._step()
+		var actual: Vector2 = sim.projectiles[0].at
+		assert(actual.distance_to(with_lift) < 0.02, "The prediction must match an actual shot through the updraft")
+
+func _fire_aimed(sim: Duel, aim: Vector2) -> void:
+	sim.begin_turn()
+	sim.angle = aim.x
+	sim.power = aim.y
+	sim.throw()
+	for tick in 520:
+		sim.advance(Duel.STEP)
+		if sim.phase != "flight":
+			break
 
 func _test_match_formats(sim: Duel) -> void:
 	sim.start(true, 1)

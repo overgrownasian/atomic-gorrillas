@@ -2,14 +2,14 @@
 
 A pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5.1. Play solo against Easy, Normal, or Hard AI, or hand the screen back and forth in local versus.
 
-- Play in portrait or landscape. Start a drag anywhere, pull back and down to aim, and release to throw. Angle and Power sliders are available under **Manual Aim**. On a keyboard, use the arrow keys and Space.
-- Wind shifts every round. The wind indicator shows which way it pushes your shot.
-- Reactor Row, Fallout Flats, Cryo Harbor, and Gamma City rotate between rounds. Lob over cooling stacks, soda cans, ice cargo, and neon banana signs. At Cryo Harbor, blast a path through the central bulkhead before you can reach your rival. Intact cover blocks blast damage, and both players keep their last angle and power for follow-up shots.
+- Play in portrait or landscape. Drag anywhere on the arena, pull back and down to aim, and release to throw. Use **Manual Aim** for Angle and Power sliders. On a keyboard, use Tab for the interface and the arrow keys and Space to aim and throw.
+- Wind shifts every round. The wind indicator shows which way it pushes your shot. Each fighter keeps their last angle, power, and shot path for follow-up shots.
+- Ride the updraft and lob over the cooling stacks at Reactor Row. Shoot through the stepped canyon at Fallout Flats or around the elevated neon stronghold at Gamma City. At Cryo Harbor, hit the marked seam to crack the bulkhead and hit it again to open a lane. Blast a support to drop a fighter from a raised perch onto a lower roof. Intact cover shields fighters from blasts.
 - Airborne crates and cyan **×2** gates move to new locations each round. Fly through a gate to split a shot. Hit a gold **M** crate for bigger blasts or a pink **C** crate for three-banana throws. Both upgrades can stack and stay active for the rest of the round.
 - Each gorilla starts a level with three hearts. Each banana that hits takes one heart, including bananas from Split and Cluster throws. A gorilla falls when it loses its footing and loses the level if it falls off-screen.
 - Earn 100 points per solo level win. The run continues until the CPU wins a level. Enter three initials if you place in the local Top 10. The High Scores board saves on this browser or device.
 - Local versus is best of five levels, with the first player to win three taking the match.
-- Bananas trigger a tight slow-motion close-up when they fly toward a nearby gorilla. You can disable bullet time or mute the arcade sound effects in Settings.
+- Bananas trigger a tight slow-motion close-up when they fly toward a nearby gorilla. Settings let you turn off bullet time and the last-shot trail or mute the arcade sound effects.
 
 ## Run locally
 

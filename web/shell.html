@@ -14,6 +14,11 @@
 		body { font: 16px system-ui, sans-serif; overscroll-behavior: none; }
 		#game { position: fixed; inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 		#canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+		#game-semantics { position: absolute; inset: 0; pointer-events: none; }
+		.screen-reader-text { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+		.game-control { position: absolute; }
+		.game-control > [data-game-control] { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; pointer-events: none; }
+		.game-control:focus-within { outline: 2px solid #fff4dc; outline-offset: -2px; box-shadow: 0 0 0 2px #110d1d; }
 		#status { position: fixed; inset: 0; display: grid; place-items: center; background: #110d1d; }
 		#status[hidden] { display: none; }
 		#splash { width: 100%; height: 100%; max-height: 100dvh; object-fit: contain; }
@@ -24,7 +29,14 @@
 	</style>
 </head>
 <body>
-	<main id="game"><canvas id="canvas" aria-label="Atomic Gorillas game" tabindex="0">Atomic Gorillas requires a browser with canvas support.</canvas></main>
+	<main id="game">
+		<canvas id="canvas" aria-label="Atomic Gorillas game" tabindex="0">Atomic Gorillas requires a browser with canvas support.</canvas>
+		<section id="game-semantics" aria-labelledby="game-heading" hidden>
+			<h1 id="game-heading" class="screen-reader-text">Atomic Gorillas</h1>
+			<p id="game-status" class="screen-reader-text" role="status"></p>
+			<div id="game-controls"></div>
+		</section>
+	</main>
 	<div id="status">
 		<img id="splash" src="studio-splash.png" alt="Overgrownasian Studios">
 		<div id="loading" role="status">LOADING GAME <progress id="progress" aria-label="Download progress"></progress></div>
@@ -38,6 +50,89 @@
 		const status = document.querySelector("#status");
 		const progress = document.querySelector("#progress");
 		const canvas = document.querySelector("#canvas");
+		const gameSemantics = document.querySelector("#game-semantics");
+		const gameHeading = document.querySelector("#game-heading");
+		const gameStatus = document.querySelector("#game-status");
+		const gameControls = document.querySelector("#game-controls");
+		const controlElements = new Map();
+		let gameAction;
+
+		function createControl({ key, min }) {
+			const wrapper = document.createElement("div");
+			wrapper.className = "game-control";
+			const isSlider = min !== undefined;
+			const input = document.createElement(isSlider ? "input" : "button");
+			input.dataset.gameControl = key;
+			if (isSlider) {
+				input.type = "range";
+				input.addEventListener("input", () => gameAction(key, input.valueAsNumber));
+			} else {
+				input.type = "button";
+				input.addEventListener("click", () => gameAction(key));
+			}
+			wrapper.append(input);
+			return { wrapper, input };
+		}
+
+		function updateControl({ rect, label, disabled, pressed, min, max, value, key }, { wrapper, input }) {
+			const [left, top, width, height] = rect.map((part) => `${part * 100}%`);
+			Object.assign(wrapper.style, { left, top, width, height });
+			input.disabled = Boolean(disabled);
+			if (min !== undefined) {
+				input.min = min;
+				input.max = max;
+				input.value = value;
+				input.setAttribute("aria-label", label);
+				input.setAttribute("aria-valuetext", `${Math.round(value)} ${key === "angle" ? "degrees" : "percent"}`);
+			} else {
+				if (input.textContent !== label) input.textContent = label;
+				if (pressed !== undefined) input.setAttribute("aria-pressed", String(pressed));
+				else input.removeAttribute("aria-pressed");
+			}
+		}
+
+		window.AtomicGorillasAccessibility = {
+			connectGame(action) { gameAction = action; },
+			cssScale() {
+				const { width, height } = canvas.getBoundingClientRect();
+				return Math.min(width / canvas.width, height / canvas.height) || 1;
+			},
+			renderGame(snapshot) {
+				const { heading, status, controls } = JSON.parse(snapshot);
+				if (heading !== gameHeading.textContent) gameHeading.textContent = heading;
+				if (status !== gameStatus.textContent) gameStatus.textContent = status;
+				const focused = document.activeElement;
+				const hadControlFocus = gameControls.contains(focused);
+				const currentKeys = new Set();
+				let next = gameControls.firstElementChild;
+				for (const control of controls) {
+					currentKeys.add(control.key);
+					if (!controlElements.has(control.key)) controlElements.set(control.key, createControl(control));
+					const elements = controlElements.get(control.key);
+					updateControl(control, elements);
+					if (elements.wrapper !== next) gameControls.insertBefore(elements.wrapper, next);
+					next = elements.wrapper.nextElementSibling;
+				}
+				for (const [key, { wrapper }] of controlElements) {
+					if (currentKeys.has(key)) continue;
+					wrapper.remove();
+					controlElements.delete(key);
+				}
+				if (hadControlFocus) {
+					const target = focused.isConnected && !focused.disabled ? focused : canvas;
+					if (document.activeElement !== target) target.focus({ preventScroll: true });
+				}
+			}
+		};
+
+		canvas.addEventListener("keydown", (event) => {
+			if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+			event.stopImmediatePropagation();
+			const firstControl = gameControls.querySelector("[data-game-control]:not(:disabled)");
+			if (event.shiftKey || gameSemantics.hidden || !firstControl) return;
+			event.preventDefault();
+			firstControl.focus({ preventScroll: true });
+		}, { capture: true });
 
 		function resizeCanvas() {
 			const { width, height } = canvas.getBoundingClientRect();
@@ -69,6 +164,8 @@
 		}).then(() => {
 			setTimeout(() => {
 				status.hidden = true;
+				canvas.textContent = "";
+				gameSemantics.hidden = false;
 				canvas.focus({ preventScroll: true });
 			}, Math.max(0, 850 - (performance.now() - loadStart)));
 		}).catch(onError);
