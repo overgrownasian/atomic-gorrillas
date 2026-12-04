@@ -19,17 +19,25 @@ func _initialize() -> void:
 						assert(not _reaches_target(sim, float(degrees), force, target),
 							"Low shot bypassed cover in district %d from side %d at %d degrees and %.0f power" % [district, side, degrees, force])
 				var aim := sim.clear_aim(target)
-				assert(aim.x > 31.0 and _reaches_target(sim, aim.x, aim.y, target),
-					"No playable lob in district %d from side %d with wind %.0f" % [district, side, wind])
+				if sim.needs_breach():
+					assert(aim == Vector2.ZERO, "The intact bulkhead should block every direct lob")
+				else:
+					assert(aim.x > 31.0 and _reaches_target(sim, aim.x, aim.y, target),
+						"No playable lob in district %d from side %d with wind %.0f" % [district, side, wind])
 	_test_destructible_cover(sim)
 	_test_three_hit_levels(sim)
+	_test_air_item_spawns(sim)
+	_test_round_upgrades(sim)
+	_test_cover_and_breaching(sim)
 	_test_falling(sim)
 	_test_bullet_time(sim)
 	_test_match_formats(sim)
-	print("All four districts block shallow shots and allow lobs from both sides at every tested wind.")
+	print("Open districts allow challenging lobs. The intact bulkhead blocks direct routes.")
 	print("Three-hit levels, damage per banana, and match progression passed.")
 	print("Landing, ring-outs, and bullet-time framing passed.")
 	print("Solo Game Over and local best-of-five passed.")
+	print("Reachable randomized air pickups and round-long upgrades passed.")
+	print("Blast shielding and CPU tunneling passed.")
 	quit()
 
 func _reaches_target(sim: Duel, degrees: float, force: float, target: Vector2) -> bool:
@@ -63,7 +71,7 @@ func _test_destructible_cover(sim: Duel) -> void:
 func _test_three_hit_levels(sim: Duel) -> void:
 	sim.start(false, 1)
 	assert(sim.hearts == [3, 3])
-	_impact_throw(sim, [1], "MEGA")
+	_impact_throw(sim, [1], Duel.Upgrade.MEGA)
 	assert(sim.hearts == [3, 2], "A Mega banana takes one heart")
 	assert(sim.phase == "settle" and sim.score == [0, 0])
 	var crater_count := sim.holes.size()
@@ -76,7 +84,7 @@ func _test_three_hit_levels(sim: Duel) -> void:
 	sim.round_number += 1
 	sim.new_round()
 	assert(sim.hearts == [3, 3] and sim.score == [1, 0] and sim.holes.is_empty())
-	_impact_throw(sim, [1, 1, 1], "CLUSTER")
+	_impact_throw(sim, [1, 1, 1], Duel.Upgrade.CLUSTER)
 	assert(sim.hearts == [3, 0] and sim.phase == "round" and sim.score == [2, 0],
 		"Three bananas from one Cluster throw can win the level")
 
@@ -91,9 +99,9 @@ func _test_three_hit_levels(sim: Duel) -> void:
 	_impact_throw(sim, [1])
 	assert(sim.phase == "match" and sim.score[0] == Duel.LEVELS_TO_WIN)
 
-func _impact_throw(sim: Duel, victims: Array[int], upgrade := "") -> void:
+func _impact_throw(sim: Duel, victims: Array[int], upgrade := 0) -> void:
 	sim.begin_turn()
-	sim.loaded[sim.turn] = upgrade
+	sim.active_upgrades[sim.turn] = upgrade
 	sim.throw()
 	_land_projectiles(sim, victims)
 
@@ -125,7 +133,7 @@ func _test_falling(sim: Duel) -> void:
 
 	for fighter in 2:
 		sim.start(false, 1)
-		sim.loaded[sim.turn] = "MEGA"
+		sim.active_upgrades[sim.turn] = Duel.Upgrade.MEGA
 		sim.throw()
 		sim.projectiles[0].at = Vector2(sim.players[fighter].x, Duel.SIZE.y - 16.0)
 		sim.projectiles[0].speed = Vector2.ZERO
@@ -142,8 +150,9 @@ func _test_bullet_time(sim: Duel) -> void:
 	sim.start(false, 1)
 	_shot_from(sim, sim.gates[0], Vector2.ZERO)
 	assert(sim.projectiles.size() == 2 and sim.slow == 0.0, "Gates should not zoom the camera")
-	_shot_from(sim, sim.upgrades[0].at, Vector2.ZERO)
-	assert(sim.loaded[sim.turn] == "MEGA" and sim.slow == 0.0, "Crates should not zoom the camera")
+	var crate: Dictionary = sim.upgrades[0]
+	_shot_from(sim, crate.at, Vector2.ZERO)
+	assert(sim.has_upgrade(sim.turn, crate.kind) and sim.slow == 0.0, "Crates should not zoom the camera")
 	_shot_from(sim, sim.buildings[4].get_center(), Vector2.ZERO)
 	assert(sim.phase == "settle" and sim.slow == 0.0, "Distant blasts should not zoom the camera")
 
@@ -171,20 +180,107 @@ func _shot_from(sim: Duel, at: Vector2, velocity: Vector2) -> void:
 	sim.projectiles[0].age = 0.3
 	sim._step()
 
+func _test_air_item_spawns(sim: Duel) -> void:
+	for district in Duel.LAYOUTS.size():
+		sim.start(false, 1, district)
+		sim.random.seed = 711 + district
+		var gate_positions := {}
+		var crate_positions := {}
+		for wind in range(-38, 39):
+			sim.wind = float(wind)
+			sim._spawn_air_items()
+			assert(sim.gates.size() == 2 and sim.upgrades.size() == 2,
+				"Missing air pickup in district %d with wind %d" % [district, wind])
+			assert(sim.upgrades[0].kind != sim.upgrades[1].kind)
+			gate_positions[sim.gates[0]] = true
+			crate_positions[sim.upgrades[0].at] = true
+		assert(gate_positions.size() > 3 and crate_positions.size() > 3, "Air pickups should vary within a district")
+		var locations: Array[Vector2] = sim.gates.duplicate()
+		for crate in sim.upgrades:
+			locations.append(crate.at)
+		for side in 2:
+			sim.turn = side
+			for location in locations:
+				if sim.needs_breach() and (location.x < sim.breach_wall.get_center().x) != (side == 0):
+					continue
+				var aim := sim.clear_aim(location, side, true)
+				assert(aim != Vector2.ZERO and _reaches_target(sim, aim.x, aim.y, location),
+					"Unreachable pickup %s in district %d from side %d" % [location, district, side])
+
+func _test_round_upgrades(sim: Duel) -> void:
+	sim.start(false, 1)
+	for crate in sim.upgrades.duplicate():
+		_shot_from(sim, crate.at, Vector2.ZERO)
+	assert(sim.upgrades.is_empty())
+	assert(sim.has_upgrade(0, Duel.Upgrade.MEGA) and sim.has_upgrade(0, Duel.Upgrade.CLUSTER))
+	assert(sim.active_upgrades[1] == 0)
+
+	for side in [0, 1, 0]:
+		sim.projectiles.clear()
+		sim.turn = side
+		sim.begin_turn()
+		sim.throw()
+		assert(sim.projectiles.size() == (3 if side == 0 else 1))
+		assert(sim.projectiles.all(func(banana: Dictionary) -> bool: return banana.mega == (side == 0)))
+	sim.round_number += 1
+	sim.new_round()
+	assert(sim.active_upgrades == [0, 0], "A new round clears the collected upgrades")
+	assert(sim.upgrades.size() == 2)
+
+func _test_cover_and_breaching(sim: Duel) -> void:
+	sim.start(false, 1)
+	var center := sim.player_center(0)
+	var cover := Rect2(192, 288, Duel.TILE, 72)
+	sim._add_terrain(cover)
+	_shot_from(sim, Vector2(205, center.y), Vector2(-240, 0))
+	assert(sim.hearts[0] == 3, "A blast cannot hurt a fighter all the way through intact cover")
+	_shot_from(sim, center + Vector2(23, 0), Vector2(-240, 0))
+	assert(sim.hearts[0] == 2, "The next shot can hit after the cover is destroyed")
+
+	sim.start(false, 1)
+	sim.angle = 61.0
+	sim.power = 85.0
+	sim.throw()
+	sim.turn = 1
+	sim.begin_turn()
+	assert(sim.angle == Duel.DEFAULT_ANGLE and sim.power == Duel.DEFAULT_POWER)
+	sim.turn = 0
+	sim.begin_turn()
+	assert(sim.angle == 61.0 and sim.power == 85.0, "Follow-up shots reuse each fighter's previous settings")
+
+	sim.start(true, 2, 2)
+	sim.random.seed = 851
+	sim.wind = 0.0
+	sim.slow_motion = false
+	sim.turn = 1
+	assert(sim.needs_breach())
+	for attempt in 8:
+		sim.projectiles.clear()
+		sim.begin_turn()
+		sim.cpu_aim()
+		for tick in 520:
+			sim.advance(Duel.STEP)
+			if sim.phase != "flight":
+				break
+		if not sim.needs_breach():
+			break
+	assert(not sim.needs_breach(), "The CPU should open a lane in the bulkhead by tunneling")
+	assert(sim.clear_aim(sim.player_center(0), 1) != Vector2.ZERO, "A clear lob becomes available once the cover comes down")
+
 func _test_match_formats(sim: Duel) -> void:
 	sim.start(true, 1)
 	sim.turn = 1
-	_impact_throw(sim, [0, 0, 0], "CLUSTER")
+	_impact_throw(sim, [0, 0, 0], Duel.Upgrade.CLUSTER)
 	assert(sim.solo_lost() and sim.score == [0, 1], "A CPU level win ends the solo run")
 
 	sim.start(true, 1)
 	for i in range(5):
-		_impact_throw(sim, [1, 1, 1], "CLUSTER")
+		_impact_throw(sim, [1, 1, 1], Duel.Upgrade.CLUSTER)
 		assert(not sim.solo_lost() and sim.phase == "round")
 		assert(sim.solo_points() == (i + 1) * 100)
 		sim.round_number += 1
 		sim.new_round()
-	_impact_throw(sim, [0, 0, 0], "CLUSTER")
+	_impact_throw(sim, [0, 0, 0], Duel.Upgrade.CLUSTER)
 	assert(sim.solo_lost() and sim.solo_points() == 500)
 
 	sim.start(false, 1)
@@ -192,7 +288,7 @@ func _test_match_formats(sim: Duel) -> void:
 	assert(victims.size() == Duel.BEST_OF_LEVELS)
 	for i in victims.size():
 		var victim: int = victims[i]
-		_impact_throw(sim, [victim, victim, victim], "CLUSTER")
+		_impact_throw(sim, [victim, victim, victim], Duel.Upgrade.CLUSTER)
 		assert(not sim.solo_lost())
 		if i < victims.size() - 1:
 			assert(sim.phase == "round")

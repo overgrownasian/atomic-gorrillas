@@ -209,6 +209,8 @@ func _draw_prop(box: Rect2, style: String) -> void:
 				"ice":
 					if (x / 2 + y / 2) % 2 == 0:
 						fill = Color("#5088ad")
+				"bulkhead":
+					fill = Color("#5487a1") if x == 0 or x == width - 1 else Color("#263e56")
 				"sign":
 					fill = Color("#6a3e77") if y == 0 or y == height - 1 else Color("#271a3e")
 			draw_rect(Rect2(at + Vector2(1, 1), Vector2(11, 11)), fill)
@@ -220,6 +222,11 @@ func _draw_prop(box: Rect2, style: String) -> void:
 						draw_rect(Rect2(at + Vector2(1, 4), Vector2(11, 4)), edge)
 				"ice":
 					draw_line(at + Vector2(2, 10), at + Vector2(10, 2), edge, 2)
+				"bulkhead":
+					if y % 7 == 2:
+						draw_line(at + Vector2(1, 9), at + Vector2(8, 2), GOLD, 3)
+					elif x == 0 or x == width - 1:
+						draw_rect(Rect2(at + Vector2(4, 4), Vector2(3, 3)), edge)
 				"cans":
 					if y == 1:
 						draw_rect(Rect2(at + Vector2(1, 1), Vector2(11, 3)), Color("#ffb19a"))
@@ -257,13 +264,14 @@ func _draw_gate(at: Vector2) -> void:
 		var blink := 0.76 + sin(time * 7.0) * 0.21
 		draw_rect(Rect2(at + Vector2(-5, direction * 49 - 4), Vector2(10, 8)), CYAN.darkened(1.0 - blink))
 
-func _draw_upgrade(at: Vector2, kind: String) -> void:
-	var color := GOLD if kind == "MEGA" else PINK
+func _draw_upgrade(at: Vector2, kind: int) -> void:
+	var mega := kind == Duel.Upgrade.MEGA
+	var color := GOLD if mega else PINK
 	var outline := PackedVector2Array([at + Vector2(0,-25), at + Vector2(25,0), at + Vector2(0,25), at + Vector2(-25,0)])
 	draw_colored_polygon(outline, INK)
 	draw_polyline(PackedVector2Array([outline[0], outline[1], outline[2], outline[3], outline[0]]), color, 4)
-	_center(FONT, "M" if kind == "MEGA" else "C", at + Vector2(0, 8), 25, color)
-	_center(PIXEL, kind, at + Vector2(0, 41), 9, CREAM)
+	_center(FONT, "M" if mega else "C", at + Vector2(0, 8), 25, color)
+	_center(PIXEL, "MEGA" if mega else "CLUSTER", at + Vector2(0, 41), 9, CREAM)
 
 func _draw_gorilla(i: int) -> void:
 	var at := duel.players[i]
@@ -313,7 +321,8 @@ func _draw_launcher() -> void:
 		draw_rect(Rect2(anchor - Vector2(5, 4), Vector2(10, 8)), INK)
 		draw_rect(Rect2(anchor - Vector2(3, 2), Vector2(6, 4)), CYAN)
 	var banana_size := 1.15 if duel.can_aim() else 0.85
-	_draw_banana_shape(pouch, -0.2 * facing, GOLD, banana_size)
+	var banana_color := PINK if duel.has_upgrade(duel.turn, Duel.Upgrade.MEGA) else GOLD
+	_draw_banana_shape(pouch, -0.2 * facing, banana_color, banana_size)
 	if duel.can_aim() and not holding:
 		var radius := 22.0 + sin(time * 6.0) * 3.0
 		draw_arc(at, radius, 0.0, TAU, 16, Color(GOLD, 0.85), 2.0)

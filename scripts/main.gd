@@ -21,7 +21,7 @@ const DIFFICULTIES := ["Easy", "Normal", "Hard"]
 const DESCRIPTIONS := ["Long aim guide and looser CPU throws.", "Balanced aim and a sharper rival.", "Short aim guide and a precise CPU."]
 const FEATURES := [
 	["×2", "SPLIT GATES", "Fly through to double your bananas."],
-	["+", "POWER UPS", "Hit a crate to upgrade your next throw."],
+	["+", "POWER UPS", "Hit a crate for a round-long upgrade."],
 	[">>", "BULLET TIME", "Watch near hits in slow motion."]
 ]
 
@@ -303,14 +303,21 @@ func _match(left: float, width: float) -> void:
 			"flight": status = "BANANA IN FLIGHT"
 			"settle":
 				status = "GORILLA FALLING…" if duel.is_falling(0) or duel.is_falling(1) else "NEXT TURN…"
-	var upgrade: String = duel.loaded[duel.turn]
-	var status_baseline := status_y + (26.0 if not upgrade.is_empty() else 33.0)
+	var upgrades := PackedStringArray()
+	if duel.has_upgrade(duel.turn, Duel.Upgrade.MEGA):
+		upgrades.append("MEGA")
+	if duel.has_upgrade(duel.turn, Duel.Upgrade.CLUSTER):
+		upgrades.append("CLUSTER")
+	var show_upgrades := not upgrades.is_empty() and (upgrades.size() > 1 or not status.ends_with("ACTIVE!"))
+	var status_baseline := status_y + (26.0 if show_upgrades else 33.0)
 	_label(status, Vector2(x + 13, status_baseline), 24, PINK if duel.turn == 0 else CYAN, DISPLAY)
 	if duel.can_aim():
 		var hint := "RELEASE TO THROW" if not arena.pull.is_zero_approx() else "DRAG ANYWHERE TO AIM"
+		if arena.pull.is_zero_approx() and duel.needs_breach():
+			hint = "BLAST THROUGH THE WALL"
 		_center(hint, Vector2(center_x, status_y + (68.0 if portrait else 33.0)), 22, GOLD, DISPLAY)
-	if not upgrade.is_empty() and not status.ends_with("LOADED!"):
-		_label(upgrade + " LOADED", Vector2(x + 13, status_y + 43), 8, GOLD, PIXEL)
+	if show_upgrades:
+		_label(" + ".join(upgrades) + " ACTIVE", Vector2(x + 13, status_y + 43), 8, GOLD, PIXEL)
 	_button("manual", Rect2(right - 112, status_y + 5, 105, 44), "HIDE AIM" if manual_aim else "MANUAL AIM", GOLD if manual_aim else INK, INK if manual_aim else CREAM, 17)
 	if manual_aim:
 		var cell := (battle_size.x - 68.0) / 3.0
@@ -430,6 +437,7 @@ func _overlay() -> void:
 		_help_line("01", "PULL BACK & RELEASE", "Drag anywhere. Pull back and down, then release.", x, y + 101, CYAN)
 		_label("Keyboard: aim with the arrow keys, then press Space.", Vector2(x + 33, y + 144), 17, MUTED)
 		_help_line("02", "COLLECT UPGRADES", "×2 gates split shots. M is Mega. C is Cluster.", x, y + 193, PINK)
+		_label("Crate upgrades stack and last all round.", Vector2(x + 33, y + 236), 17, MUTED)
 		_help_line("03", "LOB OVER COVER", "Lob over obstacles. Three hits win the level.", x, y + 262, GOLD)
 		_label("Earn 100 per solo win. Local versus is best of 5.", Vector2(x + 33, y + 305), 16, MUTED)
 		_button("close", Rect2(x, rect.end.y - 59, width - 40, 43), "GOT IT", GOLD, INK, 22)

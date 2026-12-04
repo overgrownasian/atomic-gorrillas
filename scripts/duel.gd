@@ -22,36 +22,38 @@ const MAX_POWER := 100.0
 const MIN_POWER := 20.0
 const MIN_ANGLE := 15.0
 const MAX_ANGLE := 85.0
+const DEFAULT_ANGLE := 54.0
+const DEFAULT_POWER := 71.0
 const MIN_PULL := 22.0
 const COLUMNS := [8, 8, 9, 8, 8, 9, 8, 10, 9]
 const SUPPORT_STEPS := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 const MAX_PULL := 132.0
+const GATE_LANES := [Rect2i(270, 72, 103, 158), Rect2i(656, 72, 71, 158)]
+const CRATE_LANES := [Rect2i(440, 50, 153, 30), Rect2i(440, 154, 153, 113)]
+const BREACH_GATE_LANES := [Rect2i(260, 72, 62, 158), Rect2i(660, 72, 69, 158)]
+const BREACH_CRATE_LANES := [Rect2i(380, 55, 40, 76), Rect2i(540, 50, 61, 55)]
+const GATE_CLEARANCE := Rect2(-27, -54, 54, 108)
+const CRATE_CLEARANCE := Rect2(-28, -30, 56, 74)
+
+enum Upgrade { MEGA = 1, CLUSTER = 2 }
 
 # Roof elevations are in tiles. Props specify column, offset, width, height, and art.
 const LAYOUTS := [
 	{
 		"rows": [31, 29, 28, 24, 21, 26, 32, 25, 30],
-		"props": [[3, 1, 5, 10, "stack"], [4, 0, 6, 6, "stack"]],
-		"gates": [Vector2(300, 157), Vector2(638, 126)],
-		"crates": [Vector2(505, 55), Vector2(600, 229)]
+		"props": [[3, 1, 5, 10, "stack"], [4, 0, 6, 6, "stack"]]
 	},
 	{
 		"rows": [30, 24, 28, 22, 21, 23, 29, 30, 34],
-		"props": [[3, 1, 6, 9, "cans"], [4, 1, 5, 4, "cans"], [5, 1, 6, 6, "cans"]],
-		"gates": [Vector2(354, 104), Vector2(674, 170)],
-		"crates": [Vector2(478, 57), Vector2(584, 145)]
+		"props": [[3, 1, 6, 9, "cans"], [4, 1, 5, 4, "cans"], [5, 1, 6, 6, "cans"]]
 	},
 	{
 		"rows": [35, 30, 26, 23, 33, 22, 30, 23, 31],
-		"props": [[3, 0, 6, 9, "ice"], [5, 2, 6, 10, "ice"]],
-		"gates": [Vector2(292, 165), Vector2(689, 121)],
-		"crates": [Vector2(507, 87), Vector2(505, 255)]
+		"props": [[3, 0, 6, 9, "ice"], [5, 2, 6, 10, "ice"], [4, 2, 5, 51, "bulkhead"]]
 	},
 	{
 		"rows": [34, 25, 23, 31, 20, 30, 26, 29, 33],
-		"props": [[2, 2, 5, 5, "sign"], [4, 0, 7, 7, "sign"], [6, 1, 6, 6, "sign"]],
-		"gates": [Vector2(375, 151), Vector2(638, 150)],
-		"crates": [Vector2(490, 62), Vector2(562, 230)]
+		"props": [[2, 2, 5, 5, "sign"], [4, 0, 7, 11, "sign"], [6, 1, 6, 6, "sign"]]
 	}
 ]
 
@@ -66,13 +68,14 @@ var holes: Dictionary = {}
 var players: Array[Vector2] = []
 var gates: Array[Vector2] = []
 var upgrades: Array[Dictionary] = []
+var breach_wall := Rect2()
 var projectiles: Array[Dictionary] = []
 var score := [0, 0]
 var hearts := [MAX_HEARTS, MAX_HEARTS]
 var point_winner := -1
 var fallen_fighter := -1
 var fall_speed := [0.0, 0.0]
-var loaded := ["", ""]
+var active_upgrades: Array[int] = [0, 0]
 var turn := 0
 var round_number := 1
 var difficulty := 1
@@ -80,8 +83,10 @@ var solo := true
 var wind := 0.0
 var phase := "idle"
 var countdown := 0.0
-var angle := 54.0
-var power := 71.0
+var angle := DEFAULT_ANGLE
+var power := DEFAULT_POWER
+var last_angles: Array[float] = [DEFAULT_ANGLE, DEFAULT_ANGLE]
+var last_powers: Array[float] = [DEFAULT_POWER, DEFAULT_POWER]
 var message := ""
 var focus := Vector2.ZERO
 var slow := 0.0
@@ -106,10 +111,11 @@ func new_round() -> void:
 	foundation.clear()
 	holes.clear()
 	players.clear()
-	gates.clear()
-	upgrades.clear()
 	projectiles.clear()
-	loaded = ["", ""]
+	breach_wall = Rect2()
+	active_upgrades = [0, 0]
+	last_angles.fill(DEFAULT_ANGLE)
+	last_powers.fill(DEFAULT_POWER)
 	hearts = [MAX_HEARTS, MAX_HEARTS]
 	point_winner = -1
 	fallen_fighter = -1
@@ -131,18 +137,16 @@ func new_round() -> void:
 		var roof := buildings[prop[0]]
 		var box := Rect2(roof.position + Vector2(prop[1], -prop[3]) * TILE, Vector2(prop[2], prop[3]) * TILE)
 		obstacles.append({"box": box, "style": prop[4]})
+		if prop[4] == "bulkhead":
+			breach_wall = box
 		_add_terrain(box)
-	gates.assign(layout.gates)
-	upgrades.assign([
-		{"at": layout.crates[0], "kind": "MEGA"},
-		{"at": layout.crates[1], "kind": "CLUSTER"}
-	])
+	_spawn_air_items()
 	turn = (round_number - 1) % 2
-	angle = 54.0
-	power = 71.0
 	begin_turn()
 
 func begin_turn() -> void:
+	angle = last_angles[turn]
+	power = last_powers[turn]
 	phase = "aim"
 	countdown = 0.85 if is_cpu() else 0.0
 
@@ -162,7 +166,58 @@ func player_center(i: int) -> Vector2:
 	return players[i] - Vector2(0, 32)
 
 func muzzle() -> Vector2:
-	return players[turn] + Vector2(26 if turn == 0 else -26, -48)
+	return _muzzle_for(turn)
+
+func _muzzle_for(fighter: int) -> Vector2:
+	return players[fighter] + Vector2(26 if fighter == 0 else -26, -48)
+
+func has_upgrade(fighter: int, kind: Upgrade) -> bool:
+	return (active_upgrades[fighter] & kind) != 0
+
+func needs_breach() -> bool:
+	return breach_wall.has_area() and _solid(Vector2(breach_wall.get_center().x, breach_wall.position.y + 6.0))
+
+func _spawn_air_items() -> void:
+	gates.clear()
+	upgrades.clear()
+	var divided := breach_wall.has_area()
+	var gate_lanes := BREACH_GATE_LANES if divided else GATE_LANES
+	var crate_lanes := BREACH_CRATE_LANES if divided else CRATE_LANES
+	for i in gate_lanes.size():
+		var at := _pick_air_spawn(gate_lanes[i], GATE_CLEARANCE, i if divided else -1)
+		if at != Vector2.ZERO:
+			gates.append(at)
+	var kinds := [Upgrade.MEGA, Upgrade.CLUSTER]
+	if random.randi_range(0, 1) == 1:
+		kinds.reverse()
+	for i in crate_lanes.size():
+		var at := _pick_air_spawn(crate_lanes[i], CRATE_CLEARANCE, i if divided else -1)
+		if at != Vector2.ZERO:
+			upgrades.append({"at": at, "kind": kinds[i]})
+
+func _pick_air_spawn(lane: Rect2i, clearance: Rect2, side: int) -> Vector2:
+	var candidates: Array[Vector2] = []
+	for x in range(lane.position.x, lane.end.x, 10):
+		for y in range(lane.position.y, lane.end.y, 8):
+			var at := Vector2(x, y)
+			if _airspace_clear(Rect2(at + clearance.position, clearance.size)):
+				candidates.append(at)
+	while not candidates.is_empty():
+		var at: Vector2 = candidates.pop_at(random.randi_range(0, candidates.size() - 1))
+		if clear_aim(at, maxi(0, side), true) == Vector2.ZERO:
+			continue
+		if side >= 0 or clear_aim(at, 1, true) != Vector2.ZERO:
+			return at
+	return Vector2.ZERO
+
+func _airspace_clear(area: Rect2) -> bool:
+	for building in buildings:
+		if building.intersects(area):
+			return false
+	for obstacle in obstacles:
+		if area.intersects(obstacle.box):
+			return false
+	return true
 
 # Convert the pointer's pull away from the launcher into a shot in the opposite direction.
 func aim_from_pull(pull: Vector2) -> Vector2:
@@ -197,6 +252,13 @@ func _add_terrain(box: Rect2) -> void:
 func _solid(at: Vector2) -> bool:
 	var cell := Vector2i(floori(at.x / TILE), floori(at.y / TILE))
 	return terrain.has(cell) and not holes.has(cell)
+
+func _line_open(from: Vector2, to: Vector2) -> bool:
+	var samples := ceili(from.distance_to(to) / (TILE * 0.4))
+	for i in range(1, samples):
+		if _solid(from.lerp(to, float(i) / samples)):
+			return false
+	return true
 
 func _has_footing(at: Vector2) -> bool:
 	for offset in FOOT_OFFSETS:
@@ -240,16 +302,16 @@ func _collapse_roofs() -> void:
 func throw() -> void:
 	if phase != "aim":
 		return
-	var kind: String = loaded[turn]
-	loaded[turn] = ""
+	last_angles[turn] = angle
+	last_powers[turn] = power
 	phase = "flight"
 	countdown = 0.0
 	slow = 0.0
 	var offsets := [0.0]
-	if kind == "CLUSTER":
+	if has_upgrade(turn, Upgrade.CLUSTER):
 		offsets = [-7.0, 0.0, 7.0]
 	for offset in offsets:
-		projectiles.append(_banana(muzzle(), velocity(angle + offset, power), 0, kind == "MEGA"))
+		projectiles.append(_banana(muzzle(), velocity(angle + offset, power), 0, has_upgrade(turn, Upgrade.MEGA)))
 	cue.emit("throw", muzzle())
 
 func _banana(at: Vector2, speed: Vector2, used: int, mega: bool) -> Dictionary:
@@ -257,38 +319,48 @@ func _banana(at: Vector2, speed: Vector2, used: int, mega: bool) -> Dictionary:
 		"age": 0.0, "trail": PackedVector2Array([at]), "close": false}
 
 # Derive launch candidates from flight times and favor arcs with clearance.
-func clear_aim(target: Vector2) -> Vector2:
-	var launch := muzzle()
+func clear_aim(target: Vector2, fighter := -1, any_clear_arc := false) -> Vector2:
+	var shooter := turn if fighter < 0 else fighter
+	var launch := _muzzle_for(shooter)
+	var direction := 1.0 if shooter == 0 else -1.0
 	var best_cost := INF
 	var best := Vector2.ZERO
-	for sample in range(26, 87):
+	for sample in range(13, 87):
 		var duration := float(sample) * 0.044
 		var v := (target - launch) / duration - Vector2(wind, GRAVITY) * (0.5 * duration)
 		var degrees := rad_to_deg(atan2(-v.y, absf(v.x)))
 		var force := (v.length() - 65.0) / 5.4
-		if degrees < MIN_ANGLE or degrees > MAX_ANGLE or force < MIN_POWER or force > MAX_POWER:
+		if degrees < MIN_ANGLE or degrees > MAX_ANGLE or force < MIN_POWER or force > MAX_POWER or v.x * direction <= 0.0:
 			continue
 		var cost := absf(degrees - 55.0)
-		var samples := ceili(duration / (STEP * 2.0))
+		var samples := ceili(duration / STEP)
 		for tick in range(1, samples):
-			var t := duration * tick / samples
+			var t := tick * STEP
 			var at := launch + v * t + Vector2(wind, GRAVITY) * (0.5 * t * t)
-			if _solid(at):
+			if _solid(at) or at.x < 0.0 or at.x > SIZE.x or at.y > SIZE.y:
 				cost = INF
 				break
 			if _solid(at + Vector2(0, 18)):
 				cost += 0.4
 		if cost < best_cost:
+			if any_clear_arc:
+				return Vector2(degrees, force)
 			best_cost = cost
 			best = Vector2(degrees, force)
 	return best
 
 func cpu_aim() -> void:
 	var aim := clear_aim(player_center(0))
+	var breaking_cover := aim == Vector2.ZERO and needs_breach()
+	if breaking_cover:
+		aim = clear_aim(Vector2(breach_wall.end.x + 7.0, 88.0))
 	if aim == Vector2.ZERO:
 		aim = Vector2(55.0, 95.0)
 	var angle_error: float = [14.0, 5.0, 1.6][difficulty]
 	var power_error: float = [15.0, 6.0, 1.9][difficulty]
+	if breaking_cover:
+		angle_error = minf(angle_error, 2.5)
+		power_error = minf(power_error, 2.5)
 	angle = clampf(aim.x + random.randfn(0, angle_error), MIN_ANGLE, MAX_ANGLE)
 	power = clampf(aim.y + random.randfn(0, power_error), MIN_POWER, MAX_POWER)
 	throw()
@@ -340,9 +412,9 @@ func _step() -> void:
 	var next: Array[Dictionary] = []
 	var closest := CLOSE_SHOT_RADIUS
 	for banana in projectiles:
-		var at: Vector2 = banana.at
+		var previous: Vector2 = banana.at
 		var acceleration := Vector2(wind, GRAVITY)
-		at += banana.speed * STEP + acceleration * (0.5 * STEP * STEP)
+		var at: Vector2 = previous + banana.speed * STEP + acceleration * (0.5 * STEP * STEP)
 		banana.at = at
 		banana.speed += acceleration * STEP
 		banana.age += STEP
@@ -354,26 +426,25 @@ func _step() -> void:
 
 		var hit := -1
 		var radius := 83.0 if banana.mega else 35.0
-		for i in players.size():
-			if banana.age > 0.26 and player_center(i).distance_to(at) < 33.0:
-				hit = i
-				break
-		if hit != -1 or _solid(at) or (at.y >= SIZE.y - 4.0 and at.x >= 0 and at.x < SIZE.x):
+		var terrain_hit := _solid(at)
+		if not terrain_hit and banana.age > 0.26:
+			hit = _exposed_fighter(at, at, 33.0)
+		if hit != -1 or terrain_hit or (at.y >= SIZE.y - 4.0 and at.x >= 0 and at.x < SIZE.x):
+			if hit == -1:
+				hit = _exposed_fighter(at, previous, radius + 12.0)
 			crater(at, radius)
 			_collapse_roofs()
 			banana_burst.emit(at, banana.mega)
 			cue.emit("mega_boom" if banana.mega else "boom", at)
-			for i in players.size():
-				if hit == -1 and player_center(i).distance_to(at) < radius + 12:
-					hit = i
 			if hit != -1 and _record_hit(hit):
 				return
 			continue
 
 		for i in range(upgrades.size() - 1, -1, -1):
 			if at.distance_to(upgrades[i].at) < 27.0:
-				loaded[turn] = upgrades[i].kind
-				message = loaded[turn] + " LOADED!"
+				var kind: Upgrade = upgrades[i].kind
+				active_upgrades[turn] |= kind
+				message = "MEGA ACTIVE!" if kind == Upgrade.MEGA else "CLUSTER ACTIVE!"
 				upgrades.remove_at(i)
 				cue.emit("upgrade", at)
 
@@ -398,6 +469,13 @@ func _step() -> void:
 	if projectiles.is_empty():
 		phase = "settle"
 		countdown = 0.65
+
+func _exposed_fighter(at: Vector2, line_start: Vector2, radius: float) -> int:
+	for i in players.size():
+		var center := player_center(i)
+		if center.distance_to(at) < radius and _line_open(line_start, center):
+			return i
+	return -1
 
 func _track_close_shot(banana: Dictionary, closest: float) -> float:
 	# A spent slow-motion cue for this banana should not block another approaching shot.
