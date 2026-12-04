@@ -1,16 +1,16 @@
 # Atomic Gorillas
 
-A landscape-first, pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5.1. Play solo against Easy, Normal, or Hard AI, or hand the screen back and forth in local versus.
+A pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5.1. Play solo against Easy, Normal, or Hard AI, or hand the screen back and forth in local versus.
 
-- On a phone, rotate to landscape. Grab the glowing banana, pull back and down to aim, and release to throw. Angle and Power sliders are available under **Manual Aim**. On a keyboard, use the arrow keys and Space.
+- Play in portrait or landscape. Grab the glowing banana, pull back and down to aim, and release to throw. Angle and Power sliders are available under **Manual Aim**. On a keyboard, use the arrow keys and Space.
 - Wind shifts every round. The wind indicator shows which way it pushes your shot.
-- Reactor Row, Fallout Flats, Cryo Harbor, and Gamma City rotate between rounds. Blasts punch holes in rooftops and unsupported masonry falls away.
+- Reactor Row, Fallout Flats, Cryo Harbor, and Gamma City rotate between rounds. Each district has different heights and destructible cover. Lob over cooling stacks, soda cans, ice cargo, and neon banana signs. Impacts bloom into cartoon mushroom clouds.
 - Fly through a cyan **×2** gate to split a shot. Hit a gold **M** crate for a bigger blast or a pink **C** crate for a three-banana throw. Crates load the next throw.
 - Score three points to win. You can disable slow-motion zooms or mute the arcade sound effects in Settings.
 
 ## Run locally
 
-Open `project.godot` in Godot 4.5.1 and run the main scene. For a browser build, install the matching Godot export templates and run `scripts/export-web.sh`. Serve the resulting `build/web` directory over HTTP.
+Open `project.godot` in Godot 4.5.1 and run the main scene. For a browser build, install the matching Godot export templates and run `scripts/export-web.sh`. Serve the resulting `build/web` directory over HTTP. Run `godot --headless --path . --script res://tests/arena_layouts.gd` to check arena geometry and impact events.
 
 ## GitHub Pages
 

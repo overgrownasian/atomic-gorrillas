@@ -1,6 +1,7 @@
 extends RefCounted
 
 signal cue(name: String, at: Vector2)
+signal banana_burst(at: Vector2, mega: bool)
 signal roof_collapsed(cells: Array[Vector2i])
 
 const SIZE := Vector2(1000, 456)
@@ -13,16 +14,52 @@ const MIN_POWER := 20.0
 const MIN_ANGLE := 15.0
 const MAX_ANGLE := 85.0
 const MIN_PULL := 22.0
+const COLUMNS := [8, 8, 9, 8, 8, 9, 8, 10, 9]
+const SUPPORT_STEPS := [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 const MAX_PULL := 132.0
+
+# Roof elevations are in tiles. Props specify column, offset, width, height, and art.
+const LAYOUTS := [
+	{
+		"rows": [31, 29, 28, 24, 21, 26, 32, 25, 30],
+		"props": [[3, 1, 5, 10, "stack"], [4, 0, 6, 6, "stack"]],
+		"gates": [Vector2(300, 157), Vector2(638, 126)],
+		"crates": [Vector2(505, 55), Vector2(600, 229)]
+	},
+	{
+		"rows": [30, 24, 28, 22, 21, 23, 29, 30, 34],
+		"props": [[3, 1, 6, 9, "cans"], [4, 1, 5, 4, "cans"], [5, 1, 6, 6, "cans"]],
+		"gates": [Vector2(354, 104), Vector2(674, 170)],
+		"crates": [Vector2(478, 57), Vector2(584, 145)]
+	},
+	{
+		"rows": [35, 30, 26, 23, 33, 22, 30, 23, 31],
+		"props": [[3, 0, 6, 9, "ice"], [5, 2, 6, 10, "ice"]],
+		"gates": [Vector2(292, 165), Vector2(689, 121)],
+		"crates": [Vector2(507, 87), Vector2(505, 255)]
+	},
+	{
+		"rows": [34, 25, 23, 31, 20, 30, 26, 29, 33],
+		"props": [[2, 2, 5, 5, "sign"], [4, 0, 7, 7, "sign"], [6, 1, 6, 6, "sign"]],
+		"gates": [Vector2(375, 151), Vector2(638, 150)],
+		"crates": [Vector2(490, 62), Vector2(562, 230)]
+	}
+]
 
 var random := RandomNumberGenerator.new()
 var buildings: Array[Rect2] = []
+var obstacles: Array[Dictionary] = []
+var terrain: Dictionary[Vector2i, bool] = {}
+var foundation: Array[Vector2i] = []
+var first_district := 0
+var district := 0
 var holes: Dictionary = {}
 var players: Array[Vector2] = []
 var gates: Array[Vector2] = []
 var upgrades: Array[Dictionary] = []
 var projectiles: Array[Dictionary] = []
 var score := [0, 0]
+var point_winner := -1
 var loaded := ["", ""]
 var turn := 0
 var round_number := 1
@@ -39,39 +76,51 @@ var slow := 0.0
 var slow_motion := true
 var accumulator := 0.0
 
-func start(is_solo: bool, level: int) -> void:
+func start(is_solo: bool, level: int, opening_district := 0) -> void:
 	random.randomize()
 	solo = is_solo
 	difficulty = level
 	score = [0, 0]
 	round_number = 1
+	first_district = opening_district
 	new_round()
 
 func new_round() -> void:
+	district = posmod(first_district + round_number - 1, LAYOUTS.size())
+	var layout: Dictionary = LAYOUTS[district]
 	buildings.clear()
+	obstacles.clear()
+	terrain.clear()
+	foundation.clear()
 	holes.clear()
 	players.clear()
 	gates.clear()
 	upgrades.clear()
 	projectiles.clear()
 	loaded = ["", ""]
+	point_winner = -1
 	accumulator = 0.0
 	slow = 0.0
 	message = ""
 	wind = float(random.randi_range(-38, 38))
-	var columns := [8, 8, 9, 8, 8, 9, 8, 10, 9]
 	var x := 2 * TILE
-	for i in columns.size():
-		var y := random.randi_range(26, 31) * TILE
+	for i in COLUMNS.size():
+		var y: int = layout.rows[i] * TILE
 		if i == 1 or i == 7:
-			y = random.randi_range(25, 29) * TILE
-			players.append(Vector2(x + float(columns[i] * TILE) / 2.0, y))
-		buildings.append(Rect2(x, y, columns[i] * TILE - TILE, SIZE.y - y + TILE))
-		x += columns[i] * TILE
-	gates.assign([Vector2(357, random.randi_range(140, 193)), Vector2(647, random.randi_range(140, 193))])
+			players.append(Vector2(x + float(COLUMNS[i] * TILE) / 2.0, y))
+		var roof := Rect2(x, y, COLUMNS[i] * TILE - TILE, SIZE.y - y + TILE)
+		buildings.append(roof)
+		_add_terrain(roof)
+		x += COLUMNS[i] * TILE
+	for prop in layout.props:
+		var roof := buildings[prop[0]]
+		var box := Rect2(roof.position + Vector2(prop[1], -prop[3]) * TILE, Vector2(prop[2], prop[3]) * TILE)
+		obstacles.append({"box": box, "style": prop[4]})
+		_add_terrain(box)
+	gates.assign(layout.gates)
 	upgrades.assign([
-		{"at": Vector2(498, random.randi_range(78, 118)), "kind": "MEGA"},
-		{"at": Vector2(509, random.randi_range(215, 257)), "kind": "CLUSTER"}
+		{"at": layout.crates[0], "kind": "MEGA"},
+		{"at": layout.crates[1], "kind": "CLUSTER"}
 	])
 	turn = (round_number - 1) % 2
 	angle = 54.0
@@ -115,14 +164,18 @@ func velocity(degrees: float, force: float) -> Vector2:
 func trajectory(degrees: float, force: float, seconds: float) -> Vector2:
 	return muzzle() + velocity(degrees, force) * seconds + Vector2(wind, GRAVITY) * (seconds * seconds * 0.5)
 
+func _add_terrain(box: Rect2) -> void:
+	var bottom := int(box.end.y / TILE)
+	for y in range(int(box.position.y / TILE), bottom):
+		for x in range(int(box.position.x / TILE), int(box.end.x / TILE)):
+			var cell := Vector2i(x, y)
+			terrain[cell] = true
+			if y == int(SIZE.y / TILE):
+				foundation.append(cell)
+
 func _solid(at: Vector2) -> bool:
 	var cell := Vector2i(floori(at.x / TILE), floori(at.y / TILE))
-	if holes.has(cell):
-		return false
-	for building in buildings:
-		if building.has_point(at):
-			return true
-	return false
+	return terrain.has(cell) and not holes.has(cell)
 
 func crater(at: Vector2, radius: float) -> void:
 	for y in range(floori((at.y - radius) / TILE), ceili((at.y + radius) / TILE) + 1):
@@ -130,38 +183,26 @@ func crater(at: Vector2, radius: float) -> void:
 			if at.distance_to(Vector2(x + 0.5, y + 0.5) * TILE) < radius:
 				holes[Vector2i(x, y)] = true
 
-# Any masonry with a path to the base stays standing.
-func _collapse_roofs(at: Vector2, radius: float) -> void:
+# Roof props and masonry share supports, so a blast under a prop can topple it.
+func _collapse_roofs() -> void:
+	var supported: Dictionary[Vector2i, bool] = {}
+	var frontier: Array[Vector2i] = []
+	for cell in foundation:
+		if not holes.has(cell):
+			supported[cell] = true
+			frontier.append(cell)
+	while not frontier.is_empty():
+		var cell: Vector2i = frontier.pop_back()
+		for direction in SUPPORT_STEPS:
+			var next: Vector2i = cell + direction
+			if terrain.has(next) and not supported.has(next) and not holes.has(next):
+				supported[next] = true
+				frontier.append(next)
 	var rubble: Array[Vector2i] = []
-	for building in buildings:
-		if not building.grow(radius).has_point(at):
-			continue
-		var left := int(building.position.x / TILE)
-		var right := int(building.end.x / TILE) - 1
-		var top := int(building.position.y / TILE)
-		var bottom := ceili(building.end.y / TILE) - 1
-		var supported := {}
-		var frontier: Array[Vector2i] = []
-		for x in range(left, right + 1):
-			var cell := Vector2i(x, bottom)
-			if not holes.has(cell):
-				supported[cell] = true
-				frontier.append(cell)
-		while not frontier.is_empty():
-			var cell: Vector2i = frontier.pop_back()
-			for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-				var next: Vector2i = cell + direction
-				if next.x < left or next.x > right or next.y < top or next.y > bottom:
-					continue
-				if not supported.has(next) and not holes.has(next):
-					supported[next] = true
-					frontier.append(next)
-		for y in range(top, bottom):
-			for x in range(left, right + 1):
-				var cell := Vector2i(x, y)
-				if not supported.has(cell) and not holes.has(cell):
-					holes[cell] = true
-					rubble.append(cell)
+	for cell in terrain:
+		if not supported.has(cell) and not holes.has(cell):
+			holes[cell] = true
+			rubble.append(cell)
 	if not rubble.is_empty():
 		roof_collapsed.emit(rubble)
 
@@ -184,34 +225,41 @@ func _banana(at: Vector2, speed: Vector2, used: int, mega: bool) -> Dictionary:
 	return {"at": at, "speed": speed, "gates": used, "mega": mega,
 		"age": 0.0, "trail": PackedVector2Array([at]), "close": false}
 
-func cpu_aim() -> void:
-	var target := player_center(0)
+# Derive launch candidates from flight times and favor arcs with clearance.
+func clear_aim(target: Vector2) -> Vector2:
 	var launch := muzzle()
 	var best_cost := INF
-	var best_angle := 55.0
-	var best_power := 75.0
-	# Derive candidates from flight times and check whether their arcs clear the roofs.
-	for sample in range(14, 43):
-		var time := float(sample) * 0.085
-		var v := (target - launch) / time - Vector2(wind, GRAVITY) * (0.5 * time)
-		var degrees := rad_to_deg(atan2(-v.y, -v.x))
+	var best := Vector2.ZERO
+	for sample in range(26, 87):
+		var duration := float(sample) * 0.044
+		var v := (target - launch) / duration - Vector2(wind, GRAVITY) * (0.5 * duration)
+		var degrees := rad_to_deg(atan2(-v.y, absf(v.x)))
 		var force := (v.length() - 65.0) / 5.4
 		if degrees < MIN_ANGLE or degrees > MAX_ANGLE or force < MIN_POWER or force > MAX_POWER:
 			continue
-		var cost := absf(degrees - 58.0)
-		for tick in range(1, 46):
-			var at := launch + v * (time * tick / 47.0) + Vector2(wind, GRAVITY) * (0.5 * pow(time * tick / 47.0, 2.0))
+		var cost := absf(degrees - 55.0)
+		var samples := ceili(duration / (STEP * 2.0))
+		for tick in range(1, samples):
+			var t := duration * tick / samples
+			var at := launch + v * t + Vector2(wind, GRAVITY) * (0.5 * t * t)
 			if _solid(at):
-				cost += 180.0
+				cost = INF
 				break
+			if _solid(at + Vector2(0, 18)):
+				cost += 0.4
 		if cost < best_cost:
 			best_cost = cost
-			best_angle = degrees
-			best_power = force
-	var angle_error: float = [15.0, 6.0, 1.8][difficulty]
-	var power_error: float = [16.0, 7.0, 2.0][difficulty]
-	angle = clampf(best_angle + random.randfn(0, angle_error), MIN_ANGLE, MAX_ANGLE)
-	power = clampf(best_power + random.randfn(0, power_error), MIN_POWER, MAX_POWER)
+			best = Vector2(degrees, force)
+	return best
+
+func cpu_aim() -> void:
+	var aim := clear_aim(player_center(0))
+	if aim == Vector2.ZERO:
+		aim = Vector2(55.0, 95.0)
+	var angle_error: float = [14.0, 5.0, 1.6][difficulty]
+	var power_error: float = [15.0, 6.0, 1.9][difficulty]
+	angle = clampf(aim.x + random.randfn(0, angle_error), MIN_ANGLE, MAX_ANGLE)
+	power = clampf(aim.y + random.randfn(0, power_error), MIN_POWER, MAX_POWER)
 	throw()
 
 func advance(delta: float) -> void:
@@ -251,16 +299,18 @@ func _step() -> void:
 			if banana.age > 0.26 and player_center(i).distance_to(at) < 33.0:
 				hit = i
 				break
-		if hit != -1 or _solid(at):
+		if hit != -1 or _solid(at) or (at.y >= SIZE.y - 4.0 and at.x >= 0 and at.x < SIZE.x):
 			crater(at, radius)
-			_collapse_roofs(at, radius)
-			cue.emit("boom", at)
+			_collapse_roofs()
+			banana_burst.emit(at, banana.mega)
+			cue.emit("mega_boom" if banana.mega else "boom", at)
 			for i in players.size():
 				if hit == -1 and player_center(i).distance_to(at) < radius + 12:
 					hit = i
 			if hit != -1:
-				score[1 - hit] += 1
-				phase = "match" if score[1 - hit] >= WIN_SCORE else "round"
+				point_winner = 1 - hit
+				score[point_winner] += 1
+				phase = "match" if score[point_winner] >= WIN_SCORE else "round"
 				message = ("PINK" if hit == 1 else ("CPU" if solo else "CYAN")) + (" WINS!" if phase == "match" else " SCORES!")
 				_zoom(at, 0.7)
 				projectiles.clear()

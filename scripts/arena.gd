@@ -16,24 +16,37 @@ const PINK := Color("#ff318e")
 const CYAN := Color("#54efeb")
 const GOLD := Color("#ffda45")
 const CREAM := Color("#fff3dc")
+const PEEL := Color("#ffa442")
+const JAM := Color("#bc316f")
+const CLOUD_LIFE := 1.15
+const CLOUD_SHAPE := [
+	Vector2(-5, -1), Vector2(-4, -1), Vector2(-4, -3), Vector2(-2, -3),
+	Vector2(-2, -4), Vector2(2, -4), Vector2(2, -3), Vector2(4, -3),
+	Vector2(4, -1), Vector2(5, -1), Vector2(5, 2), Vector2(4, 2),
+	Vector2(4, 3), Vector2(-4, 3), Vector2(-4, 2), Vector2(-5, 2)
+]
 
 var duel: Duel
 var effects: Array[Dictionary] = []
 var debris: Array[Vector3] = []
-var district := 0
+var clouds: Array[Dictionary] = []
 var pull := Vector2.ZERO
 var holding := false
 var show_guide := false
 var kick := 0.0
 var paused := false
+var view_size := Duel.SIZE
 var camera_zoom := 1.0
 var camera_focus := Duel.SIZE / 2.0
 var time := 0.0
+var launched_at := -10.0
+var impact_at := -10.0
 
 func _ready() -> void:
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	duel.cue.connect(_on_cue)
 	duel.roof_collapsed.connect(_on_collapse)
+	duel.banana_burst.connect(_on_burst)
 
 func _process(delta: float) -> void:
 	if paused:
@@ -48,47 +61,69 @@ func _process(delta: float) -> void:
 	for i in range(debris.size() - 1, -1, -1):
 		if time - debris[i].z > 0.85:
 			debris.remove_at(i)
+	var animation_step := delta * (0.53 if duel.slow > 0.0 else 1.0)
+	for i in range(clouds.size() - 1, -1, -1):
+		clouds[i].age += animation_step
+		if clouds[i].age >= CLOUD_LIFE:
+			clouds.remove_at(i)
 	for i in range(effects.size() - 1, -1, -1):
-		effects[i].life -= delta * (0.53 if duel.slow > 0.0 else 1.0)
+		effects[i].life -= animation_step
 		if effects[i].life <= 0.0:
 			effects.remove_at(i)
 	queue_redraw()
 
 func reset_view() -> void:
 	effects.clear()
+	clouds.clear()
 	debris.clear()
 	pull = Vector2.ZERO
 	holding = false
 	show_guide = false
+	launched_at = -10.0
+	impact_at = -10.0
 	kick = 0.0
 	camera_zoom = 1.0
 	camera_focus = Duel.SIZE / 2.0
 
 func _on_cue(event: String, at: Vector2) -> void:
-	if event == "boom" and duel.slow_motion:
-		kick = 9.0
+	if event == "throw":
+		launched_at = time
+	if event in ["boom", "mega_boom"]:
+		return
 	var dots := PackedVector2Array()
 	for i in range(22):
 		dots.append(Vector2.from_angle(randf() * TAU) * randf_range(12, 53) if event == "throw" else randf_range(22, 115))
 	effects.append({"at": at, "life": 0.58, "name": event, "dots": dots})
+
+func _on_burst(at: Vector2, mega: bool) -> void:
+	impact_at = time
+	var sparkles := PackedVector2Array()
+	for i in 11:
+		sparkles.append(Vector2(randf_range(-112, 112), randf_range(-118, -25)))
+	clouds.append({"at": at, "age": 0.0, "mega": mega, "sparkles": sparkles})
+	if duel.slow_motion:
+		kick = 10.0 if mega else 6.5
 
 func _on_collapse(cells: Array[Vector2i]) -> void:
 	for cell in cells:
 		debris.append(Vector3(cell.x * Duel.TILE, cell.y * Duel.TILE, time))
 
 func _camera_offset() -> Vector2:
-	var center := Duel.SIZE / 2.0 - camera_focus * camera_zoom
+	var sky := view_size.y - Duel.SIZE.y
+	var center := view_size / 2.0 - (camera_focus - Vector2(0, sky * 0.5)) * camera_zoom
 	var bump := Vector2(sin(time * 89.0), cos(time * 104.0)) * kick
-	return (center + bump).clamp(Duel.SIZE * (1.0 - camera_zoom), Vector2.ZERO)
+	var lower := Vector2(view_size.x * (1.0 - camera_zoom), view_size.y - Duel.SIZE.y * camera_zoom)
+	return (center + bump).clamp(lower, Vector2(0, sky * camera_zoom))
 
 func to_view(point: Vector2) -> Vector2:
 	return _camera_offset() + point * camera_zoom
 
 func _draw() -> void:
 	draw_set_transform(_camera_offset(), 0.0, Vector2.ONE * camera_zoom)
-	draw_texture_rect(DISTRICTS[district][1], Rect2(Vector2.ZERO, Duel.SIZE), false)
-	draw_rect(Rect2(Vector2.ZERO, Duel.SIZE), Color(0.06, 0.03, 0.16, 0.18))
+	_draw_sky()
 	_draw_roofs()
+	for prop in duel.obstacles:
+		_draw_prop(prop.box, prop.style)
 	_draw_debris()
 	for i in duel.gates.size():
 		_draw_gate(duel.gates[i])
@@ -104,17 +139,31 @@ func _draw() -> void:
 		_draw_banana(banana)
 	for effect in effects:
 		_draw_effect(effect)
+	for cloud in clouds:
+		_draw_cloud(cloud)
 	draw_set_transform(Vector2.ZERO)
 	if duel.slow > 0.0:
 		draw_rect(Rect2(0, 0, Duel.SIZE.x, 7), GOLD)
-		draw_rect(Rect2(0, Duel.SIZE.y - 7, Duel.SIZE.x, 7), GOLD)
+		draw_rect(Rect2(0, view_size.y - 7, Duel.SIZE.x, 7), GOLD)
 		draw_rect(Rect2(392, 17, 216, 36), INK)
 		_center(PIXEL, "BULLET TIME", Vector2(500, 39), 14, GOLD)
 
+func _draw_sky() -> void:
+	var backdrop: Texture2D = DISTRICTS[duel.district][1]
+	var sky := view_size.y - Duel.SIZE.y
+	var scene := Rect2(0, -sky, view_size.x, view_size.y)
+	var art := backdrop.get_size()
+	if sky > 0.0:
+		var crop_width := minf(art.x, art.y * view_size.x / view_size.y)
+		draw_texture_rect_region(backdrop, scene, Rect2((art.x - crop_width) * 0.58, 0, crop_width, art.y))
+	else:
+		draw_texture_rect(backdrop, scene, false)
+	draw_rect(scene, Color(0.06, 0.03, 0.16, 0.18))
+
 func _draw_roofs() -> void:
-	var edge: Color = DISTRICTS[district][2]
-	var masonry: Color = DISTRICTS[district][3]
-	var light: Color = DISTRICTS[district][4]
+	var edge: Color = DISTRICTS[duel.district][2]
+	var masonry: Color = DISTRICTS[duel.district][3]
+	var light: Color = DISTRICTS[duel.district][4]
 	for i in duel.buildings.size():
 		var roof := duel.buildings[i]
 		var shade := masonry.lightened((i % 3) * 0.046)
@@ -126,10 +175,12 @@ func _draw_roofs() -> void:
 				var tile_color := shade
 				if x == int(roof.position.x / Duel.TILE):
 					tile_color = shade.lightened(0.14)
-				draw_rect(Rect2(cell, Vector2.ONE * Duel.TILE), tile_color)
+				draw_rect(Rect2(cell, Vector2.ONE * Duel.TILE), INK)
+				draw_rect(Rect2(cell + Vector2(0, 1), Vector2(11, 11)), tile_color)
 				if cell.y == roof.position.y:
-					draw_rect(Rect2(cell, Vector2(Duel.TILE, 4)), edge)
-					draw_rect(Rect2(cell + Vector2(0, 8), Vector2(Duel.TILE, 4)), INK)
+					draw_rect(Rect2(cell, Vector2(Duel.TILE, 5)), edge)
+					draw_rect(Rect2(cell, Vector2(Duel.TILE, 2)), edge.lightened(0.42))
+					draw_rect(Rect2(cell + Vector2(3, 7), Vector2(3, 2)), edge.darkened(0.29))
 				elif x % 2 == i % 2 and y % 2 == 0:
 					var lit := (x * 37 + y * 11 + i * 7) % 9 < 2
 					draw_rect(Rect2(cell + Vector2(2, 3), Vector2(8, 9)), light if lit else Color("#161428"))
@@ -137,8 +188,55 @@ func _draw_roofs() -> void:
 		var at := duel.players[i]
 		draw_rect(Rect2(at + Vector2(-29, 0), Vector2(58, 4)), PINK if i == 0 else CYAN)
 
+func _draw_prop(box: Rect2, style: String) -> void:
+	var edge: Color = DISTRICTS[duel.district][2]
+	var metal := edge.darkened(0.58)
+	var width := int(box.size.x / Duel.TILE)
+	var height := int(box.size.y / Duel.TILE)
+	var origin := Vector2i(box.position / Duel.TILE)
+	for y in height:
+		for x in width:
+			var tile := origin + Vector2i(x, y)
+			if duel.holes.has(tile):
+				continue
+			var at := Vector2(tile * Duel.TILE)
+			draw_rect(Rect2(at, Vector2.ONE * Duel.TILE), INK)
+			var fill := metal if x == 0 or x == width - 1 else edge.darkened(0.33)
+			match style:
+				"cans":
+					fill = Color("#b44765").darkened(0.22) if x == 0 or x == width - 1 else Color("#e76b72")
+					if y == 0 or y == height - 1:
+						fill = PEEL
+				"ice":
+					if (x / 2 + y / 2) % 2 == 0:
+						fill = Color("#5088ad")
+				"sign":
+					fill = Color("#6a3e77") if y == 0 or y == height - 1 else Color("#271a3e")
+			draw_rect(Rect2(at + Vector2(1, 1), Vector2(11, 11)), fill)
+			if y == 0:
+				draw_rect(Rect2(at + Vector2(1, 1), Vector2(11, 3)), edge.lightened(0.38))
+			match style:
+				"stack":
+					if y % 3 == 1 or y == height - 1:
+						draw_rect(Rect2(at + Vector2(1, 4), Vector2(11, 4)), edge)
+				"ice":
+					draw_line(at + Vector2(2, 10), at + Vector2(10, 2), edge, 2)
+				"cans":
+					if y == 1:
+						draw_rect(Rect2(at + Vector2(1, 1), Vector2(11, 3)), Color("#ffb19a"))
+	var middle := box.get_center().round()
+	if not duel._solid(middle + Vector2(-12, 0)) or not duel._solid(middle + Vector2(12, 0)):
+		return
+	match style:
+		"sign":
+			_draw_banana_shape(middle, -0.43, GOLD, 1.25)
+		"cans":
+			for offset in [-8.0, 6.0]:
+				draw_rect(Rect2(middle + Vector2(offset, -4), Vector2(3, 5)), INK)
+			draw_rect(Rect2(middle + Vector2(-3, 3), Vector2(7, 3)), INK)
+
 func _draw_debris() -> void:
-	var edge: Color = DISTRICTS[district][2]
+	var edge: Color = DISTRICTS[duel.district][2]
 	for piece in debris:
 		var elapsed := time - piece.z
 		var drift := fmod(piece.x, 17.0) - 8.0
@@ -173,9 +271,18 @@ func _draw_gorilla(i: int) -> void:
 	var active := i == duel.turn and duel.phase == "aim"
 	var bob := -2.0 if active and fmod(time, 0.65) > 0.4 else 0.0
 	var tex := PINK_SPRITE if i == 0 else CYAN_SPRITE
-	var height := 73.0
-	var width := height * float(tex.get_width()) / tex.get_height()
-	draw_texture_rect(tex, Rect2(at + Vector2(-width / 2.0, -height + bob), Vector2(width,height)), false)
+	var squash := 1.0
+	var recoil := 0.0
+	if i == duel.turn and duel.phase == "flight":
+		var spring := 1.0 - smoothstep(0.0, 0.25, time - launched_at)
+		squash -= 0.19 * spring
+		recoil = (-9.0 if i == 0 else 9.0) * spring
+	if i == duel.point_winner:
+		var cheer := maxf(0.0, 1.0 - (time - impact_at) * 0.42)
+		bob -= absf(sin((time - impact_at) * 9.0)) * 24.0 * cheer
+	var height := 73.0 * squash
+	var width := 73.0 * float(tex.get_width()) / tex.get_height() / squash
+	draw_texture_rect(tex, Rect2(at + Vector2(-width / 2.0 + recoil, -height + bob), Vector2(width, height)), false)
 	_center(PIXEL, "PINK" if i == 0 else ("CPU" if duel.solo else "CYAN"), at + Vector2(0,-85), 10, PINK if i == 0 else CYAN)
 	if active:
 		draw_colored_polygon(PackedVector2Array([at + Vector2(-7,-110), at + Vector2(7,-110), at + Vector2(0,-101)]), GOLD)
@@ -192,9 +299,14 @@ func _draw_launcher() -> void:
 	if duel.phase != "aim":
 		return
 	var pouch := (at + pull).round()
-	var cable := PackedVector2Array([at + Vector2(9 * facing, -10), pouch, at + Vector2(16 * facing, 12)])
+	var upper_anchor := at + Vector2(9 * facing, -10)
+	var lower_anchor := at + Vector2(16 * facing, 12)
+	var cable := PackedVector2Array([upper_anchor, pouch, lower_anchor])
 	draw_polyline(cable, INK, 9)
 	draw_polyline(cable, GOLD if duel.can_aim() else Color("#a69772"), 4)
+	for anchor in [upper_anchor, lower_anchor]:
+		draw_rect(Rect2(anchor - Vector2(5, 4), Vector2(10, 8)), INK)
+		draw_rect(Rect2(anchor - Vector2(3, 2), Vector2(6, 4)), CYAN)
 	var banana_size := 1.15 if duel.can_aim() else 0.85
 	_draw_banana_shape(pouch, -0.2 * facing, GOLD, banana_size)
 	if duel.can_aim() and not holding:
@@ -202,15 +314,22 @@ func _draw_launcher() -> void:
 		draw_arc(at, radius, 0.0, TAU, 16, Color(GOLD, 0.85), 2.0)
 
 func _draw_guide() -> void:
-	var count: int = [52, 27, 13][duel.difficulty] if duel.solo else 28
-	for i in range(1, count):
-		var at := duel.trajectory(duel.angle, duel.power, float(i) / 23.0)
+	var count: int = [53, 33, 19][duel.difficulty] if duel.solo else 35
+	var previous := duel.muzzle()
+	for i in range(1, count * 3):
+		var at := duel.trajectory(duel.angle, duel.power, i * Duel.STEP * 2.0)
 		if duel._solid(at):
+			var impact := (previous + at).round() * 0.5
+			draw_line(impact - Vector2(5, 5), impact + Vector2(5, 5), GOLD, 2)
+			draw_line(impact + Vector2(-5, 5), impact + Vector2(5, -5), GOLD, 2)
 			break
-		var side := 6.0 if i % 4 == 0 else 4.0
-		var color := GOLD if i % 4 == 0 else CREAM
-		color.a = 1.0 - float(i) / (float(count) + 4.0)
-		draw_rect(Rect2(at.round() - Vector2.ONE * side / 2.0, Vector2.ONE * side), color)
+		if i % 3 == 0:
+			var major := i % 12 == 0
+			var side := 6.0 if major else 4.0
+			var color := GOLD if major else CREAM
+			color.a = 1.0 - float(i) / (count * 3.0 + 12.0)
+			draw_rect(Rect2(at.round() - Vector2.ONE * side / 2.0, Vector2.ONE * side), color)
+		previous = at
 
 func _draw_banana(banana: Dictionary) -> void:
 	var trail: PackedVector2Array = banana.trail
@@ -238,14 +357,60 @@ func _draw_effect(effect: Dictionary) -> void:
 	var age: float = 1.0 - effect.life / 0.58
 	var at: Vector2 = effect.at
 	var action: String = effect.name
-	var colors := [GOLD, PINK, CREAM] if action == "boom" else [CYAN, CREAM, GOLD]
+	var colors := [CYAN, CREAM, GOLD]
 	for i in effect.dots.size():
 		var shade: Color = colors[i % 3]
 		var center: Vector2 = (at + effect.dots[i] * age).round()
 		var side := maxf(2, (6.0 if action == "throw" else 12.0) * (1.0 - age))
 		draw_rect(Rect2(center, Vector2.ONE * side), Color(shade, 1.0 - age))
-	if action == "boom":
-		_center(FONT, "KRAK!", at + Vector2(0, -25 - age * 45), 36, Color(GOLD, 1.0 - age))
+
+func _draw_cloud(cloud: Dictionary) -> void:
+	var progress: float = cloud.age / CLOUD_LIFE
+	var at: Vector2 = cloud.at
+	var size := 1.47 if cloud.mega else 1.0
+	var bloom := ease(clampf(progress / 0.42, 0.0, 1.0), 0.38)
+	var alpha := 1.0 - smoothstep(0.63, 1.0, progress)
+	var rise := (14.0 + 64.0 * bloom) * size
+	var cap := (at - Vector2(0, rise)).round()
+	var core := GOLD.lerp(PEEL, smoothstep(0.17, 0.66, progress))
+	var rim := PINK.lerp(JAM, smoothstep(0.25, 0.82, progress))
+	var width := (1.2 + 7.1 * bloom) * size
+	# Ground ring, curling stem, then the overlapping cap.
+	_puff(at, width * 0.96, width * 0.23, rim, alpha * 0.84)
+	for i in 4:
+		var t := (i + 1.0) / 5.0
+		var bend := sin(t * PI * 2.0 + progress * 5.0) * (3.0 + 5.0 * bloom)
+		var center := at.lerp(cap, t) + Vector2(bend * size, 0)
+		_puff(center.round(), width * (0.18 + 0.12 * t), width * 0.39, rim.lerp(PEEL, t), alpha)
+	_puff(cap + Vector2(-3.3, 0.9) * width, width * 0.57, width * 0.45, rim, alpha)
+	_puff(cap + Vector2(3.2, 0.5) * width, width * 0.56, width * 0.47, rim, alpha)
+	_puff(cap - Vector2(0, 0.9) * width, width * 0.90, width * 0.59, core, alpha)
+	for i in cloud.sparkles.size():
+		var tip: Vector2 = (at + cloud.sparkles[i] * bloom * size).round()
+		var fleck := 2.0 + float(i % 3)
+		var paint := Color([GOLD, PINK, CREAM][i % 3], alpha * (1.0 - progress * 0.55))
+		draw_rect(Rect2(tip - Vector2(fleck, 1), Vector2(fleck * 2, 2)), paint)
+		draw_rect(Rect2(tip - Vector2(1, fleck), Vector2(2, fleck * 2)), paint)
+	if progress > 0.16 and progress < 0.86:
+		var caption_alpha := smoothstep(0.16, 0.26, progress) * (1.0 - smoothstep(0.64, 0.86, progress))
+		var caption := "MEGA PEEL!" if cloud.mega else "BA-POOF!"
+		var position := Vector2(clampf(cap.x, 100, Duel.SIZE.x - 100), maxf(33, cap.y - 24 - progress * 19))
+		var caption_size := 36 if cloud.mega else 29
+		var left := FONT.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, caption_size).x * 0.5
+		draw_string_outline(FONT, position - Vector2(left, 0), caption, HORIZONTAL_ALIGNMENT_LEFT, -1, caption_size, 5, Color(INK, caption_alpha))
+		_center(FONT, caption, position, caption_size, Color(CREAM if cloud.mega else GOLD, caption_alpha))
+
+func _puff(at: Vector2, width: float, height: float, color: Color, alpha: float) -> void:
+	var pixel_scale := Vector2(maxf(width, 1.0), maxf(height, 1.0))
+	var border := PackedVector2Array()
+	var inside := PackedVector2Array()
+	for point in CLOUD_SHAPE:
+		border.append((at + point * (pixel_scale + Vector2(0.6, 0.6))).round())
+		inside.append((at + point * pixel_scale).round())
+	draw_colored_polygon(border, Color(INK, alpha))
+	draw_colored_polygon(inside, Color(color, alpha))
+	draw_rect(Rect2((at - Vector2(width * 2.65, height * 2.4)).round(), Vector2(width * 2.8, maxf(1.0, height * 0.66)).round()),
+		Color(color.lightened(0.49), alpha))
 
 func _center(font: Font, line: String, at: Vector2, font_size: int, color: Color) -> void:
 	var width := font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x

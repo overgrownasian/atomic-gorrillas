@@ -1,0 +1,53 @@
+extends SceneTree
+
+const Duel = preload("res://scripts/duel.gd")
+
+func _initialize() -> void:
+	var sim := Duel.new()
+	for district in Duel.LAYOUTS.size():
+		for side in 2:
+			for wind in [-38.0, 0.0, 38.0]:
+				sim.start(false, 1, district)
+				sim.turn = side
+				sim.wind = wind
+				assert(sim.players[0].y != sim.players[1].y, "Both perches have the same height")
+				assert(not sim.obstacles.is_empty(), "The district needs destructible cover")
+				var target := sim.player_center(1 - side)
+				for degrees in range(int(Duel.MIN_ANGLE), 31):
+					for force in [40.0, 60.0, 80.0, Duel.MAX_POWER]:
+						assert(not _reaches_target(sim, float(degrees), force, target),
+							"Low shot bypassed cover in district %d from side %d at %d degrees and %.0f power" % [district, side, degrees, force])
+				var aim := sim.clear_aim(target)
+				assert(aim.x > 31.0 and _reaches_target(sim, aim.x, aim.y, target),
+					"No playable lob in district %d from side %d with wind %.0f" % [district, side, wind])
+	_test_destructible_cover(sim)
+	print("All four districts block shallow shots and allow lobs from both sides at every tested wind.")
+	quit()
+
+func _reaches_target(sim: Duel, degrees: float, force: float, target: Vector2) -> bool:
+	for step in range(1, 640):
+		var at := sim.trajectory(degrees, force, step * Duel.STEP)
+		if at.distance_to(target) < 33.0:
+			return true
+		if sim._solid(at) or at.y > Duel.SIZE.y or at.x < 0 or at.x > Duel.SIZE.x:
+			return false
+	return false
+
+func _test_destructible_cover(sim: Duel) -> void:
+	sim.start(false, 1, 0)
+	var prop: Rect2 = sim.obstacles[0].box
+	var top := prop.get_center()
+	assert(sim._solid(top))
+	var impact := top + Vector2(0, Duel.TILE)
+	sim.crater(impact, 83.0)
+	sim._collapse_roofs()
+	assert(not sim._solid(top), "Cover must be destructible")
+	var burst := [false, false]
+	sim.banana_burst.connect(func(_at: Vector2, mega: bool) -> void: burst[int(mega)] = true)
+	for mega in [false, true]:
+		sim.new_round()
+		sim.phase = "flight"
+		var roof := sim.buildings[4]
+		sim.projectiles.assign([sim._banana(roof.get_center(), Vector2.ZERO, 0, mega)])
+		sim._step()
+	assert(burst.all(func(emitted: bool) -> bool: return emitted), "Normal and Mega impacts must emit a burst")
