@@ -1,14 +1,19 @@
 extends RefCounted
 
 signal cue(name: String, at: Vector2)
+signal roof_collapsed(cells: Array[Vector2i])
 
-const SIZE := Vector2(1000, 535)
+const SIZE := Vector2(1000, 456)
 const TILE := 12
 const STEP := 1.0 / 120.0
 const GRAVITY := 425.0
 const WIN_SCORE := 3
 const MAX_POWER := 100.0
 const MIN_POWER := 20.0
+const MIN_ANGLE := 15.0
+const MAX_ANGLE := 85.0
+const MIN_PULL := 22.0
+const MAX_PULL := 132.0
 
 var random := RandomNumberGenerator.new()
 var buildings: Array[Rect2] = []
@@ -89,6 +94,19 @@ func player_center(i: int) -> Vector2:
 func muzzle() -> Vector2:
 	return players[turn] + Vector2(26 if turn == 0 else -26, -48)
 
+# Convert the pointer's pull away from the launcher into a shot in the opposite direction.
+func aim_from_pull(pull: Vector2) -> Vector2:
+	var facing := 1.0 if turn == 0 else -1.0
+	if pull.x * facing > MIN_PULL * 0.5 or pull.y < -MIN_PULL * 0.5:
+		return Vector2.ZERO
+	var back := Vector2(maxf(0.0, -pull.x * facing), maxf(0.0, pull.y))
+	if back.length() < MIN_PULL:
+		return Vector2.ZERO
+	angle = clampf(rad_to_deg(back.angle()), MIN_ANGLE, MAX_ANGLE)
+	var tension := minf(back.length(), MAX_PULL)
+	power = lerpf(MIN_POWER, MAX_POWER, inverse_lerp(MIN_PULL, MAX_PULL, tension))
+	return Vector2.from_angle(deg_to_rad(angle)) * Vector2(-facing, 1.0) * tension
+
 func velocity(degrees: float, force: float) -> Vector2:
 	var radians := deg_to_rad(degrees)
 	var speed := 65.0 + force * 5.4
@@ -111,6 +129,41 @@ func crater(at: Vector2, radius: float) -> void:
 		for x in range(floori((at.x - radius) / TILE), ceili((at.x + radius) / TILE) + 1):
 			if at.distance_to(Vector2(x + 0.5, y + 0.5) * TILE) < radius:
 				holes[Vector2i(x, y)] = true
+
+# Any masonry with a path to the base stays standing.
+func _collapse_roofs(at: Vector2, radius: float) -> void:
+	var rubble: Array[Vector2i] = []
+	for building in buildings:
+		if not building.grow(radius).has_point(at):
+			continue
+		var left := int(building.position.x / TILE)
+		var right := int(building.end.x / TILE) - 1
+		var top := int(building.position.y / TILE)
+		var bottom := ceili(building.end.y / TILE) - 1
+		var supported := {}
+		var frontier: Array[Vector2i] = []
+		for x in range(left, right + 1):
+			var cell := Vector2i(x, bottom)
+			if not holes.has(cell):
+				supported[cell] = true
+				frontier.append(cell)
+		while not frontier.is_empty():
+			var cell: Vector2i = frontier.pop_back()
+			for direction in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+				var next: Vector2i = cell + direction
+				if next.x < left or next.x > right or next.y < top or next.y > bottom:
+					continue
+				if not supported.has(next) and not holes.has(next):
+					supported[next] = true
+					frontier.append(next)
+		for y in range(top, bottom):
+			for x in range(left, right + 1):
+				var cell := Vector2i(x, y)
+				if not supported.has(cell) and not holes.has(cell):
+					holes[cell] = true
+					rubble.append(cell)
+	if not rubble.is_empty():
+		roof_collapsed.emit(rubble)
 
 func throw() -> void:
 	if phase != "aim":
@@ -143,7 +196,7 @@ func cpu_aim() -> void:
 		var v := (target - launch) / time - Vector2(wind, GRAVITY) * (0.5 * time)
 		var degrees := rad_to_deg(atan2(-v.y, -v.x))
 		var force := (v.length() - 65.0) / 5.4
-		if degrees < 15.0 or degrees > 85.0 or force < MIN_POWER or force > MAX_POWER:
+		if degrees < MIN_ANGLE or degrees > MAX_ANGLE or force < MIN_POWER or force > MAX_POWER:
 			continue
 		var cost := absf(degrees - 58.0)
 		for tick in range(1, 46):
@@ -157,7 +210,7 @@ func cpu_aim() -> void:
 			best_power = force
 	var angle_error: float = [15.0, 6.0, 1.8][difficulty]
 	var power_error: float = [16.0, 7.0, 2.0][difficulty]
-	angle = clampf(best_angle + random.randfn(0, angle_error), 15, 85)
+	angle = clampf(best_angle + random.randfn(0, angle_error), MIN_ANGLE, MAX_ANGLE)
 	power = clampf(best_power + random.randfn(0, power_error), MIN_POWER, MAX_POWER)
 	throw()
 
@@ -200,6 +253,7 @@ func _step() -> void:
 				break
 		if hit != -1 or _solid(at):
 			crater(at, radius)
+			_collapse_roofs(at, radius)
 			cue.emit("boom", at)
 			for i in players.size():
 				if hit == -1 and player_center(i).distance_to(at) < radius + 12:

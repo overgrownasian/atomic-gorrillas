@@ -2,7 +2,7 @@ extends Node2D
 
 const Duel = preload("res://scripts/duel.gd")
 const Arena = preload("res://scripts/arena.gd")
-const CITY := preload("res://assets/city.webp")
+const REACTOR := preload("res://assets/reactor.webp")
 const MASCOT := preload("res://assets/mascot.webp")
 const DISPLAY := preload("res://assets/display.ttf")
 const UI := preload("res://assets/ui.ttf")
@@ -28,7 +28,11 @@ var arena := Arena.new()
 var feed := SubViewport.new()
 var screen := Vector2(1200, 820)
 var ui_scale := 1.0
-var compact := false
+var portrait := false
+var manual_aim := false
+var keyboard_aim := false
+var stored_aim := Vector2.ZERO
+var starting_district := -1
 var page := "menu"
 var dialog := ""
 var mode := 0
@@ -65,190 +69,216 @@ func _ready() -> void:
 
 func _resize() -> void:
 	var viewport_size := get_viewport_rect().size
-	compact = viewport_size.x / maxf(1, viewport_size.y) < 1.14
-	ui_scale = viewport_size.x / (420.0 if compact else 1200.0)
-	if not compact:
-		ui_scale = minf(ui_scale, viewport_size.y / 760.0)
+	_cancel_input()
+	portrait = viewport_size.x < viewport_size.y
+	if portrait:
+		ui_scale = maxf(viewport_size.x / 420.0, 0.1)
+	else:
+		var min_size := Vector2(1040, 510) if page == "duel" else Vector2(1100, 630)
+		ui_scale = maxf(0.1, minf(viewport_size.x / min_size.x, viewport_size.y / min_size.y))
 	screen = viewport_size / ui_scale
 	queue_redraw()
 
 func _process(delta: float) -> void:
-	if page == "duel" and dialog.is_empty():
+	arena.paused = portrait or not dialog.is_empty() or page != "duel"
+	if not arena.paused:
 		duel.advance(minf(delta, 0.05))
+	arena.show_guide = (not arena.pull.is_zero_approx() if arena.holding else manual_aim or keyboard_aim)
 	queue_redraw()
 
 func _draw() -> void:
 	buttons.clear()
 	sliders.clear()
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * ui_scale)
-	var width := minf(screen.x - 28, 1120.0) if not compact else screen.x - 28
+	var width := minf(screen.x - 28, 1220.0)
 	var left := (screen.x - width) * 0.5
 	draw_texture_rect(dot_pattern, Rect2(Vector2.ZERO, screen), true)
-	_header(left, width)
+	if portrait:
+		_rotate_card()
+		return
 	if page == "menu":
+		_header(left, width)
 		_menu(left, width)
 	else:
 		_match(left, width)
 	if not dialog.is_empty():
 		_overlay()
 
+func _rotate_card() -> void:
+	var center := screen * 0.5
+	var panel := Rect2(center - Vector2(175, 123), Vector2(350, 246))
+	_panel(panel, PANEL)
+	draw_rect(Rect2(panel.position, Vector2(panel.size.x, 4)), GOLD)
+	var phone := Rect2(center + Vector2(-44, -88), Vector2(88, 51))
+	draw_rect(phone, GOLD, false, 5)
+	draw_rect(Rect2(phone.position + Vector2(8, 8), Vector2(59, 35)), Color("#44275a"))
+	draw_rect(Rect2(phone.end - Vector2(13, 30), Vector2(4, 9)), GOLD)
+	_center("ATOMIC GORILLAS", center + Vector2(0, 3), 19, PINK, DISPLAY)
+	_center("ROTATE TO PLAY", center + Vector2(0, 46), 39, CREAM, DISPLAY)
+	_center("Turn your device sideways.", center + Vector2(0, 80), 21, MUTED)
+
 func _header(left: float, width: float) -> void:
-	var top := 20.0 if compact else 27.0
-	draw_rect(Rect2(left, top, 40, 38), GOLD)
-	_label("AG", Vector2(left + 5, top + 27), 26, INK, DISPLAY)
+	var top := 19.0
+	draw_rect(Rect2(left, top, 40, 39), GOLD)
+	_atom(Vector2(left + 20, top + 19.5), 15.0, INK, 2.0)
 	_label("ATOMIC GORILLAS", Vector2(left + 51, top + 23), 27, CREAM, DISPLAY)
 	_label("OVERGROWNASIAN STUDIOS", Vector2(left + 52, top + 37), 7, MUTED, PIXEL)
 	var right := left + width
-	_button("help", Rect2(right - 136, top, 72, 38), "HOW TO", PANEL, CREAM, 17)
-	_button("settings", Rect2(right - 57, top, 57, 38), "SET", PANEL, CREAM, 17)
-	draw_rect(Rect2(left, top + 54, width, 1), LINE)
+	_button("help", Rect2(right - 214, top, 104, 43), "HOW TO", PANEL, CREAM, 20)
+	_button("settings", Rect2(right - 102, top, 102, 43), "SETTINGS", PANEL, CREAM, 20)
+	draw_rect(Rect2(left, top + 51, width, 1), LINE)
 
 func _menu(left: float, width: float) -> void:
-	var y := 91.0 if compact else 107.0
-	var hero_height := clampf(screen.y * 0.335, 222, 324) if compact else clampf(screen.y - 255.0, 508, 570)
-	var hero_width := width if compact else width - 366.0
-	var hero := Rect2(left, y, hero_width, hero_height)
+	var y := 86.0
+	var height := clampf(screen.y - 187.0, 410.0, 550.0)
+	var card_width := clampf(width * 0.34, 333.0, 416.0)
+	var hero := Rect2(left, y, width - card_width - 16, height)
 	_hero(hero)
-	var card := Rect2(left, hero.end.y + 12, width, 294) if compact else Rect2(hero.end.x + 18, y, width - hero_width - 18, hero_height)
-	_menu_card(card)
-	var after := maxf(hero.end.y, card.end.y) + (13.0 if compact else 20.0)
-	_feature_strip(left, width, after)
-	if not compact:
-		draw_rect(Rect2(left, after + 105, width, 1), LINE)
-		_label("OVERGROWNASIAN STUDIOS", Vector2(left, after + 129), 8, MUTED, PIXEL)
-		_right("BUILT IN GODOT", Vector2(left + width, after + 129), 8, MUTED, PIXEL)
+	_menu_card(Rect2(hero.end.x + 16, y, card_width, height))
+	_feature_strip(left, width, hero.end.y + 14)
 
 func _hero(rect: Rect2) -> void:
 	var x := rect.position.x
 	var y := rect.position.y
 	var w := rect.size.x
 	var h := rect.size.y
-	draw_texture_rect(CITY, rect, false)
-	draw_rect(rect, Color(0.06, 0.025, 0.13, 0.19))
+	var source_size := REACTOR.get_size()
+	var crop_width := minf(source_size.x, source_size.y * w / h)
+	var crop := Rect2(Vector2((source_size.x - crop_width) * 0.64, 0.0), Vector2(crop_width, source_size.y))
+	draw_texture_rect_region(REACTOR, rect, crop)
+	draw_rect(rect, Color(0.13, 0.035, 0.17, 0.30))
+	_atom(Vector2(x + w * 0.72, y + h * 0.41), h * 0.30, Color(PINK, 0.53), 4.0)
 	for i in 15:
 		var left_side := x + (w * 0.63 / 15.0) * i
 		draw_rect(Rect2(left_side, y, w * 0.63 / 15.0 + 1, h), Color(0.08, 0.038, 0.15, 0.54 * (1.0 - i / 15.0)))
-	var mascot_h := h * (0.77 if compact else 0.75)
+	var mascot_h := h * 0.78
 	var mascot_w := mascot_h * float(MASCOT.get_width()) / MASCOT.get_height()
 	mascot_w = minf(mascot_w, w * 0.64)
 	var mascot_rect := Rect2(rect.end.x - mascot_w - w * 0.018, y + h * 0.16, mascot_w, mascot_h)
 	draw_texture_rect(MASCOT, mascot_rect, false)
-	var pad := 17.0 if compact else 31.0
-	var tag_top := y + (15.0 if compact else 31.0)
-	draw_rect(Rect2(x + pad, tag_top, 169 if compact else 194, 24 if compact else 27), PINK)
-	_label("ROOFTOP ARTILLERY", Vector2(x + pad + 9, tag_top + (16 if compact else 18)), 8 if compact else 9, INK, PIXEL)
-	var first := 64 if compact else 117
-	var second := 68 if compact else 121
-	var baseline := y + (102 if compact else 214)
-	_title("ATOMIC", Vector2(x + pad, baseline), first, CREAM, 7 if compact else 12)
-	_title("GORILLAS", Vector2(x + pad - 1, baseline + (51 if compact else 91)), second, GOLD, 7 if compact else 12)
-	var strap_y := rect.end.y - (20 if compact else 40)
-	draw_rect(Rect2(x + pad, strap_y - 17, 212 if compact else 273, 26 if compact else 32), INK)
-	_label("LOB BANANAS. RULE THE ROOFTOPS.", Vector2(x + pad + 9, strap_y + (2 if compact else 6)), 14 if compact else 18, CREAM)
+	var pad := 30.0
+	var first := roundi(clampf(w * 0.16, 89.0, 121.0))
+	var second := first + 4
+	var baseline := y + h * 0.37
+	_title("ATOMIC", Vector2(x + pad, baseline), first, CREAM, 12)
+	_title("GORILLAS", Vector2(x + pad - 1, baseline + first * 0.77), second, GOLD, 12)
+	var strap_y := rect.end.y - 38
+	draw_rect(Rect2(x + pad, strap_y - 17, 244, 32), INK)
+	_label("Pull back. Let it fly.", Vector2(x + pad + 11, strap_y + 6), 23, CREAM)
 	draw_rect(rect, LINE, false, 2)
 	draw_rect(Rect2(x, rect.end.y - 4, w, 4), PINK)
-	draw_rect(Rect2(rect.end.x - 55, y, 55, 4), GOLD)
+	for i in 9:
+		var mark := Vector2(rect.end.x - 21 - i * 15, y + 8)
+		draw_colored_polygon(PackedVector2Array([mark, mark + Vector2(8, 0), mark + Vector2(-1, 13), mark + Vector2(-9, 13)]), GOLD)
+
+func _atom(at: Vector2, radius: float, color: Color, stroke: float) -> void:
+	for angle in [0.0, PI / 3.0, -PI / 3.0]:
+		var orbit := PackedVector2Array()
+		for i in range(37):
+			var direction := Vector2.from_angle(TAU * i / 36.0)
+			orbit.append((at + (direction * Vector2(radius, radius * 0.36)).rotated(angle)).round())
+		draw_polyline(orbit, color, stroke)
+	draw_circle(at, maxf(2.0, radius * 0.11), color)
 
 func _menu_card(rect: Rect2) -> void:
 	_panel(rect, PANEL)
-	var pad := 14.0 if compact else 22.0
+	var pad := 21.0
 	var x := rect.position.x + pad
 	var y := rect.position.y
 	var w := rect.size.x - pad * 2.0
 	draw_rect(Rect2(rect.position.x, y, rect.size.x, 3), GOLD)
-	_label("GAME SELECT", Vector2(x, y + (22 if compact else 37)), 9, CYAN, PIXEL)
-	_label("PICK YOUR FIGHT", Vector2(x, y + (53 if compact else 85)), 33 if compact else 45, CREAM, DISPLAY)
-	var toggle_y := y + (65 if compact else 108)
+	_label("Pick your fight", Vector2(x, y + 65), 46, CREAM, DISPLAY)
+	var toggle_y := y + 96
 	var half := (w - 8) * 0.5
-	_button("solo", Rect2(x, toggle_y, half, 43 if compact else 50), "SOLO VS CPU", GOLD if mode == 0 else INK, INK if mode == 0 else CREAM, 18)
-	_button("versus", Rect2(x + half + 8, toggle_y, half, 43 if compact else 50), "LOCAL VS", GOLD if mode == 1 else INK, INK if mode == 1 else CREAM, 18)
-	var label_y := y + (133 if compact else 207)
+	_button("solo", Rect2(x, toggle_y, half, 54), "SOLO VS CPU", GOLD if mode == 0 else INK, INK if mode == 0 else CREAM, 18)
+	_button("versus", Rect2(x + half + 8, toggle_y, half, 54), "LOCAL VS", GOLD if mode == 1 else INK, INK if mode == 1 else CREAM, 18)
+	var label_y := y + 190
 	if mode == 0:
 		_label("CPU DIFFICULTY", Vector2(x, label_y), 9, MUTED, PIXEL)
 		var third := (w - 12) / 3.0
 		for i in DIFFICULTIES.size():
 			var selected := i == difficulty
-			_button("difficulty%d" % i, Rect2(x + i * (third + 6), label_y + 13, third, 42 if compact else 50), DIFFICULTIES[i].to_upper(), Color("#3c214a") if selected else INK, PINK if selected else CREAM, 17, PINK if selected else LINE)
-		_label(DESCRIPTIONS[difficulty], Vector2(x, label_y + (77 if compact else 90)), 16, MUTED)
+			_button("difficulty%d" % i, Rect2(x + i * (third + 6), label_y + 13, third, 54), DIFFICULTIES[i].to_upper(), Color("#3c214a") if selected else INK, PINK if selected else CREAM, 17, PINK if selected else LINE)
+		_label(DESCRIPTIONS[difficulty], Vector2(x, label_y + 88), 16, MUTED)
 	else:
 		_label("PASS AND PLAY", Vector2(x, label_y), 9, CYAN, PIXEL)
 		_label("Two players share this screen.", Vector2(x, label_y + 32), 22, CREAM)
 		_label("Take turns launching from opposite rooftops.", Vector2(x, label_y + 57), 16, MUTED)
-	var launch_h := 51.0 if compact else 66.0
-	var launch_y := rect.end.y - launch_h - (15.0 if compact else 43.0)
-	_button("play", Rect2(x, launch_y, w, launch_h), "ENTER THE ARENA   >", GOLD, INK, 25 if compact else 30)
-	if not compact:
-		_center("FIRST TO 3 POINTS WINS", Vector2(x + w / 2, rect.end.y - 18.0), 8, MUTED, PIXEL)
+	var launch_h := 64.0
+	var launch_y := rect.end.y - launch_h - 36.0
+	_launch_button(Rect2(x, launch_y, w, launch_h))
+	_center("FIRST TO 3 POINTS WINS", Vector2(x + w / 2, rect.end.y - 15.0), 8, MUTED, PIXEL)
+
+func _launch_button(rect: Rect2) -> void:
+	buttons["play"] = rect
+	var at := rect.position
+	var end := rect.end
+	var shape := PackedVector2Array([at, Vector2(end.x - 18, at.y), Vector2(end.x, at.y + 18), end, Vector2(at.x + 18, end.y), Vector2(at.x, end.y - 18)])
+	draw_set_transform(Vector2(0, 4) * ui_scale, 0.0, Vector2.ONE * ui_scale)
+	draw_colored_polygon(shape, Color("#76562c"))
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * ui_scale)
+	draw_colored_polygon(shape, GOLD.lightened(0.16) if rect.has_point(pointer) else GOLD)
+	_center("Enter the arena", rect.get_center() + Vector2(0, 11), 35, INK, DISPLAY)
 
 func _feature_strip(left: float, width: float, y: float) -> void:
-	var gap := 7.0 if compact else 12.0
+	var gap := 12.0
 	var size := (width - gap * 2) / 3.0
 	for i in FEATURES.size():
 		var x := left + (size + gap) * i
 		var feature: Array = FEATURES[i]
 		var color: Color = [CYAN, PINK, GOLD][i]
-		var rect := Rect2(x, y, size, 61 if compact else 76)
-		_panel(rect, PANEL)
-		if compact:
-			_center(feature[0], Vector2(rect.get_center().x, y + 28), 25, color, DISPLAY)
-			_center(feature[1], Vector2(rect.get_center().x, y + 48), 14, CREAM)
-		else:
-			draw_rect(Rect2(x + 13, y + 15, 46, 46), INK)
-			_center(feature[0], Vector2(x + 36, y + 47), 29, color, DISPLAY)
-			_label(feature[1], Vector2(x + 72, y + 30), 10, color, PIXEL)
-			_label(feature[2], Vector2(x + 72, y + 54), 16, MUTED)
+		_panel(Rect2(x, y, size, 73), PANEL)
+		draw_rect(Rect2(x + 13, y + 13, 46, 46), INK)
+		_center(feature[0], Vector2(x + 36, y + 46), 29, color, DISPLAY)
+		_label(feature[1], Vector2(x + 72, y + 29), 10, color, PIXEL)
+		_label(feature[2], Vector2(x + 72, y + 52), 16, MUTED)
 
 func _match(left: float, width: float) -> void:
-	var y := 88.0 if compact else 100.0
+	var controls_height := 128.0 if manual_aim else 54.0
+	var battle_scale := minf(width / Duel.SIZE.x, (screen.y - 79.0 - controls_height) / Duel.SIZE.y)
+	var battle_size := Duel.SIZE * battle_scale
+	var center_x := left + width / 2.0
+	var y := maxf(12.0, (screen.y - battle_size.y - 58.0 - controls_height) * 0.5)
+	battlefield = Rect2(Vector2(center_x - battle_size.x / 2.0, y + 56.0), battle_size)
+	var x := battlefield.position.x
+	var right := battlefield.end.x
+	var nav_width := 76.0
 	var rival := "CPU" if duel.solo else "CYAN"
-	var round_label := "ROUND %02d" % duel.round_number
-	_button("home", Rect2(left, y, 64, 35), "< MENU", PANEL, CREAM, 15)
-	_center(round_label, Vector2(left + width / 2.0, y + 24), 10, MUTED, PIXEL)
-	_right("FIRST TO 3", Vector2(left + width, y + 24), 8, MUTED, PIXEL)
-	var header_y := y + 44
-	draw_rect(Rect2(left, header_y, width, 51), PANEL)
-	draw_rect(Rect2(left, header_y, width, 51), LINE, false)
-	_label("PINK  %d" % duel.score[0], Vector2(left + 12, header_y + 34), 27, PINK, DISPLAY)
-	_right("%d  %s" % [duel.score[1], rival], Vector2(left + width - 12, header_y + 34), 27, CYAN, DISPLAY)
 	var wind_arrow := ">" if duel.wind >= 0.0 else "<"
-	var speed := "%02d" % absi(int(duel.wind))
-	_center("WIND " + wind_arrow + " " + speed, Vector2(left + width / 2.0, header_y + 30), 9, GOLD, PIXEL)
-	var battle_width := width if compact else minf(width, (screen.y - 370) / 0.535)
-	battle_width = maxf(300, battle_width)
-	var battle_x := left + (width - battle_width) * 0.5
-	battlefield = Rect2(battle_x, header_y + 57, battle_width, battle_width * 0.535)
+
+	_panel(Rect2(x, y, battle_size.x, 48), PANEL)
+	_button("home", Rect2(x, y, nav_width, 48), "MENU", PANEL, CREAM, 18)
+	_label("PINK  %d" % duel.score[0], Vector2(x + nav_width + 15.0, y + 32), 27, PINK, DISPLAY)
+	_center(Arena.DISTRICTS[arena.district][0], Vector2(center_x, y + 21), 23, CREAM, DISPLAY)
+	_center("R%02d   WIND %s %02d" % [duel.round_number, wind_arrow, absi(int(duel.wind))], Vector2(center_x, y + 38), 9, GOLD, PIXEL)
+	_right("%d  %s" % [duel.score[1], rival], Vector2(right - nav_width - 15, y + 32), 27, CYAN, DISPLAY)
+	_button("help", Rect2(right - nav_width, y, nav_width, 48), "HELP", PANEL, CREAM, 18)
+
 	draw_texture_rect(feed.get_texture(), battlefield, false)
 	draw_rect(battlefield, LINE, false, 2)
-	var status_y := battlefield.end.y + 8
-	var aim_x := left if compact else battle_x
-	var aim_width := width if compact else battle_width
-	var aim_rect := Rect2(aim_x, status_y, aim_width, 191 if compact else 145)
-	_panel(aim_rect, PANEL)
-	var turn_label := "PINK'S TURN" if duel.turn == 0 else rival + "'S TURN"
-	var status := duel.message if not duel.message.is_empty() else turn_label
-	if duel.phase == "aim" and duel.is_cpu():
-		status = "CPU IS AIMING…"
-	elif duel.phase == "flight" and duel.message.is_empty():
-		status = "BANANA IN FLIGHT"
-	elif duel.phase == "settle" and duel.message.is_empty():
-		status = "NEXT TURN…"
-	_label(status, Vector2(aim_x + 13, status_y + 29), 24, PINK if duel.turn == 0 else CYAN, DISPLAY)
+	var status_y := battlefield.end.y + 7.0
+	_panel(Rect2(x, status_y, battle_size.x, controls_height), PANEL)
+	var status := duel.message
+	if status.is_empty():
+		match duel.phase:
+			"aim":
+				status = "CPU IS AIMING…" if duel.is_cpu() else ("PINK'S TURN" if duel.turn == 0 else "CYAN'S TURN")
+			"flight": status = "BANANA IN FLIGHT"
+			"settle": status = "NEXT TURN…"
 	var upgrade: String = duel.loaded[duel.turn]
-	if not upgrade.is_empty():
-		_right(upgrade + " LOADED", Vector2(aim_rect.end.x - 12, status_y + 24), 8, GOLD, PIXEL)
-
-	if compact:
-		var half := (aim_width - 42) / 2.0
-		_slider("angle", Rect2(aim_x + 13, status_y + 42, half, 59), "ANGLE", duel.angle, 15, 85)
-		_slider("power", Rect2(aim_x + 29 + half, status_y + 42, half, 59), "POWER", duel.power, Duel.MIN_POWER, Duel.MAX_POWER)
-		_button("throw", Rect2(aim_x + 13, status_y + 108, aim_width - 26, 54), "THROW BANANA   >", GOLD if duel.can_aim() else LINE, INK if duel.can_aim() else MUTED, 25)
-		_center("Drag in arena or adjust sliders.", Vector2(aim_rect.get_center().x, aim_rect.end.y - 11), 14, MUTED)
-	else:
-		var cell := (aim_width - 68) / 3.0
-		_slider("angle", Rect2(aim_x + 14, status_y + 42, cell, 58), "ANGLE", duel.angle, 15, 85)
-		_slider("power", Rect2(aim_x + 34 + cell, status_y + 42, cell, 58), "POWER", duel.power, Duel.MIN_POWER, Duel.MAX_POWER)
-		_button("throw", Rect2(aim_x + 54 + cell * 2, status_y + 42, cell, 60), "THROW BANANA   >", GOLD if duel.can_aim() else LINE, INK if duel.can_aim() else MUTED, 27)
-		_label("Drag in arena or use the sliders   •   Arrow keys to aim   •   Space to throw", Vector2(aim_x + 14, status_y + 126), 16, MUTED)
+	var status_baseline := status_y + (26.0 if not upgrade.is_empty() else 33.0)
+	_label(status, Vector2(x + 13, status_baseline), 24, PINK if duel.turn == 0 else CYAN, DISPLAY)
+	if duel.can_aim():
+		var hint := "RELEASE TO THROW" if not arena.pull.is_zero_approx() else "PULL BACK THE BANANA"
+		_center(hint, Vector2(center_x, status_y + 33), 22, GOLD, DISPLAY)
+	if not upgrade.is_empty() and not status.ends_with("LOADED!"):
+		_label(upgrade + " LOADED", Vector2(x + 13, status_y + 43), 8, GOLD, PIXEL)
+	_button("manual", Rect2(right - 112, status_y + 5, 105, 44), "HIDE AIM" if manual_aim else "MANUAL AIM", GOLD if manual_aim else INK, INK if manual_aim else CREAM, 17)
+	if manual_aim:
+		var cell := (battle_size.x - 68.0) / 3.0
+		_slider("angle", Rect2(x + 14, status_y + 60, cell, 58), "ANGLE", duel.angle, Duel.MIN_ANGLE, Duel.MAX_ANGLE)
+		_slider("power", Rect2(x + 34 + cell, status_y + 60, cell, 58), "POWER", duel.power, Duel.MIN_POWER, Duel.MAX_POWER)
+		_button("throw", Rect2(x + 54 + cell * 2, status_y + 60, cell, 58), "THROW   >", GOLD if duel.can_aim() else LINE, INK if duel.can_aim() else MUTED, 24)
 
 	if duel.phase in ["round", "match"] and duel.slow <= 0.0:
 		var card_w := minf(battlefield.size.x - 24, 410)
@@ -263,7 +293,7 @@ func _overlay() -> void:
 	sliders.clear()
 	draw_rect(Rect2(Vector2.ZERO, screen), Color(0.04, 0.02, 0.07, 0.86))
 	var width := minf(screen.x - 28, 505)
-	var height := 355.0 if dialog == "help" else (240.0 if dialog == "leave" else 277.0)
+	var height := 382.0 if dialog == "help" else (240.0 if dialog == "leave" else 277.0)
 	var rect := Rect2((screen - Vector2(width, height)) * 0.5, Vector2(width, height))
 	_panel(rect, PANEL)
 	draw_rect(Rect2(rect.position, Vector2(width, 4)), GOLD)
@@ -273,9 +303,10 @@ func _overlay() -> void:
 	_label(title, Vector2(x, y + 54), 36, CREAM, DISPLAY)
 	_button("dismiss", Rect2(rect.end.x - 61, y + 17, 43, 40), "×", INK, CREAM, 25)
 	if dialog == "help":
-		_help_line("01", "AIM & THROW", "Drag up in the arena or use the sliders.", x, y + 103, CYAN)
-		_help_line("02", "COLLECT UPGRADES", "×2 gates split shots. M is Mega. C is Cluster.", x, y + 172, PINK)
-		_help_line("03", "OWN THE ROOFTOPS", "Hit your rival. Three points wins the match.", x, y + 241, GOLD)
+		_help_line("01", "PULL BACK & RELEASE", "Grab the glowing banana. Pull back and down, then let go.", x, y + 101, CYAN)
+		_label("Keyboard: aim with the arrow keys, then press Space.", Vector2(x + 33, y + 144), 17, MUTED)
+		_help_line("02", "COLLECT UPGRADES", "×2 gates split shots. M is Mega. C is Cluster.", x, y + 193, PINK)
+		_help_line("03", "OWN THE ROOFTOPS", "Hit your rival. Three points wins the match.", x, y + 262, GOLD)
 		_button("close", Rect2(x, rect.end.y - 59, width - 40, 43), "GOT IT", GOLD, INK, 22)
 	elif dialog == "leave":
 		_label("This match’s score will be cleared.", Vector2(x, y + 99), 20, MUTED)
@@ -332,14 +363,23 @@ func _center(line: String, at: Vector2, font_size: int, color: Color, font: Font
 func _right(line: String, at: Vector2, font_size: int, color: Color, font: Font = UI) -> void:
 	_label(line, at - Vector2(font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x, 0), font_size, color, font)
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_cancel_input()
+
 func _input(event: InputEvent) -> void:
+	if portrait:
+		return
 	if event is InputEventScreenTouch:
 		if event.pressed and active_touch == -1:
 			active_touch = event.index
 			_press(event.position / ui_scale)
 		elif not event.pressed and active_touch == event.index:
-			_release(event.position / ui_scale)
-			active_touch = -1
+			if event.canceled:
+				_cancel_input()
+			else:
+				_release(event.position / ui_scale)
+				active_touch = -1
 	elif event is InputEventScreenDrag and event.index == active_touch:
 		_move(event.position / ui_scale)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and active_touch == -1:
@@ -354,14 +394,16 @@ func _input(event: InputEvent) -> void:
 
 func _key(code: Key) -> void:
 	if code == KEY_ESCAPE:
-		if not dialog.is_empty():
+		if drag == "sling":
+			_cancel_input()
+		elif not dialog.is_empty():
 			dialog = ""
 		elif page == "duel":
 			_action("home")
 		else:
 			dialog = "help"
 		return
-	if not dialog.is_empty():
+	if not dialog.is_empty() or drag == "sling":
 		return
 	if page == "menu" and code == KEY_ENTER:
 		_action("play")
@@ -369,10 +411,12 @@ func _key(code: Key) -> void:
 		if code in [KEY_SPACE, KEY_ENTER] and duel.phase in ["round", "match"] and duel.slow <= 0.0:
 			_action("next")
 		elif duel.can_aim():
+			if code in [KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT]:
+				keyboard_aim = true
 			match code:
 				KEY_SPACE, KEY_ENTER: _action("throw")
-				KEY_UP: duel.angle = minf(85, duel.angle + 1)
-				KEY_DOWN: duel.angle = maxf(15, duel.angle - 1)
+				KEY_UP: duel.angle = minf(Duel.MAX_ANGLE, duel.angle + 1)
+				KEY_DOWN: duel.angle = maxf(Duel.MIN_ANGLE, duel.angle - 1)
 				KEY_LEFT: duel.power = maxf(Duel.MIN_POWER, duel.power - 1)
 				KEY_RIGHT: duel.power = minf(Duel.MAX_POWER, duel.power + 1)
 
@@ -385,9 +429,15 @@ func _press(at: Vector2) -> void:
 				_move(at)
 				return
 		if battlefield.has_point(at):
-			drag = "arena"
-			drag_start = at
-			return
+			var launcher := battlefield.position + arena.to_view(duel.muzzle()) / Duel.SIZE * battlefield.size
+			var player := battlefield.position + arena.to_view(duel.player_center(duel.turn)) / Duel.SIZE * battlefield.size
+			var radius := maxf(31.0 / ui_scale, battlefield.size.x * 0.05)
+			if at.distance_to(launcher) <= radius or at.distance_to(player) <= radius:
+				drag = "sling"
+				drag_start = at
+				stored_aim = Vector2(duel.angle, duel.power)
+				arena.holding = true
+				return
 	for key in buttons:
 		if buttons[key].has_point(at):
 			drag = "button:" + key
@@ -395,26 +445,39 @@ func _press(at: Vector2) -> void:
 
 func _release(at: Vector2) -> void:
 	_move(at)
-	if drag.begins_with("button:"):
+	if drag == "sling":
+		if duel.can_aim() and dialog.is_empty() and not arena.pull.is_zero_approx():
+			_action("throw")
+		else:
+			_cancel_input()
+		arena.pull = Vector2.ZERO
+		arena.holding = false
+	elif drag.begins_with("button:"):
 		var key := drag.trim_prefix("button:")
 		if buttons.has(key) and buttons[key].has_point(at):
 			_action(key)
 	drag = ""
 
+func _cancel_input() -> void:
+	if drag == "sling":
+		duel.angle = stored_aim.x
+		duel.power = stored_aim.y
+		arena.pull = Vector2.ZERO
+		arena.holding = false
+	drag = ""
+	active_touch = -1
+
 func _move(at: Vector2) -> void:
 	pointer = at
 	if page != "duel" or not duel.can_aim() or not dialog.is_empty():
 		return
-	if drag == "arena":
-		var aim := (at - drag_start) / battlefield.size.x * Duel.SIZE.x
-		if aim.length() > 12:
-			duel.angle = clampf(rad_to_deg(atan2(absf(aim.y), absf(aim.x))), 15, 85)
-			duel.power = clampf(aim.length() / 2.7, Duel.MIN_POWER, Duel.MAX_POWER)
+	if drag == "sling":
+		arena.pull = duel.aim_from_pull((at - drag_start) / battlefield.size * Duel.SIZE / arena.camera_zoom)
 	elif sliders.has(drag):
 		var rect: Rect2 = sliders[drag]
 		var amount := clampf((at.x - rect.position.x - 5) / (rect.size.x - 10), 0, 1)
 		if drag == "angle":
-			duel.angle = roundf(lerpf(15, 85, amount))
+			duel.angle = roundf(lerpf(Duel.MIN_ANGLE, Duel.MAX_ANGLE, amount))
 		else:
 			duel.power = roundf(lerpf(Duel.MIN_POWER, Duel.MAX_POWER, amount))
 
@@ -435,11 +498,17 @@ func _action(key: String) -> void:
 			_save_settings()
 		"solo": mode = 0
 		"versus": mode = 1
+		"manual":
+			manual_aim = not manual_aim
 		"play":
+			keyboard_aim = false
+			starting_district = (starting_district + 1) % Arena.DISTRICTS.size()
+			arena.district = starting_district
 			duel.start(mode == 0, difficulty)
 			arena.reset_view()
 			feed.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 			page = "duel"
+			_resize()
 		"home":
 			if duel.phase == "match":
 				_action("confirm_home")
@@ -449,14 +518,18 @@ func _action(key: String) -> void:
 			page = "menu"
 			dialog = ""
 			feed.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			_resize()
 		"throw":
 			if duel.can_aim():
+				keyboard_aim = false
 				duel.throw()
 		"next":
 			if duel.phase == "match":
 				_action("play")
 			elif duel.phase == "round":
+				keyboard_aim = false
 				duel.round_number += 1
+				arena.district = (arena.district + 1) % Arena.DISTRICTS.size()
 				duel.new_round()
 				arena.reset_view()
 		_:
@@ -477,7 +550,7 @@ func _save_settings() -> void:
 	settings.save("user://atomic-settings.cfg")
 
 func _build_audio() -> void:
-	var presets := {"click": [580.0, 0.055, 0.0, 1.3], "throw": [315.0, 0.18, 0.08, 1.9],
+	var presets := {"click": [580.0, 0.055, 0.0, 1.3], "throw": [235.0, 0.20, 0.05, 0.53],
 		"split": [470.0, 0.24, 0.0, 2.4], "upgrade": [670.0, 0.29, 0.0, 1.7],
 		"boom": [104.0, 0.32, 0.66, 0.25]}
 	var noise := RandomNumberGenerator.new()

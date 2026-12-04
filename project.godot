@@ -10,10 +10,10 @@ boot_splash/minimum_display_time=650
 
 [display]
 window/size/viewport_width=1200
-window/size/viewport_height=850
+window/size/viewport_height=675
 window/size/window_width_override=1200
-window/size/window_height_override=850
-window/handheld/orientation=6
+window/size/window_height_override=675
+window/handheld/orientation=4
 window/vsync/vsync_mode=1
 
 [input_devices]
