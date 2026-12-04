@@ -213,7 +213,7 @@ func _match(left: float, width: float) -> void:
 	var wind_arrow := ">" if duel.wind >= 0.0 else "<"
 	var speed := "%02d" % absi(int(duel.wind))
 	_center("WIND " + wind_arrow + " " + speed, Vector2(left + width / 2.0, header_y + 30), 9, GOLD, PIXEL)
-	var battle_width := width if compact else minf(width, (screen.y - 310) / 0.535)
+	var battle_width := width if compact else minf(width, (screen.y - 370) / 0.535)
 	battle_width = maxf(300, battle_width)
 	var battle_x := left + (width - battle_width) * 0.5
 	battlefield = Rect2(battle_x, header_y + 57, battle_width, battle_width * 0.535)
