@@ -2,11 +2,11 @@
 
 A pixel-art rooftop artillery game by Overgrownasian Studios, built in Godot 4.5.1. Play solo against Easy, Normal, or Hard AI, or hand the screen back and forth in local versus.
 
-- Play in portrait or landscape. Grab the glowing banana, pull back and down to aim, and release to throw. Angle and Power sliders are available under **Manual Aim**. On a keyboard, use the arrow keys and Space.
+- Play in portrait or landscape. Start a drag anywhere, pull back and down to aim, and release to throw. Angle and Power sliders are available under **Manual Aim**. On a keyboard, use the arrow keys and Space.
 - Wind shifts every round. The wind indicator shows which way it pushes your shot.
 - Reactor Row, Fallout Flats, Cryo Harbor, and Gamma City rotate between rounds. Each district has different heights and destructible cover. Lob over cooling stacks, soda cans, ice cargo, and neon banana signs. Impacts bloom into cartoon mushroom clouds.
 - Fly through a cyan **×2** gate to split a shot. Hit a gold **M** crate for a bigger blast or a pink **C** crate for a three-banana throw. Crates load the next throw.
-- Score three points to win. You can disable slow-motion zooms or mute the arcade sound effects in Settings.
+- Each gorilla starts a level with three hearts. A throw can take at most one heart from each gorilla. Win three levels to take the match. You can disable slow-motion zooms or mute the arcade sound effects in Settings.
 
 ## Run locally
 

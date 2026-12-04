@@ -203,7 +203,7 @@ func _menu_card(rect: Rect2) -> void:
 	var launch_h := 51.0 if portrait else 64.0
 	var launch_y := rect.end.y - launch_h - (30.0 if portrait else 36.0)
 	_launch_button(Rect2(x, launch_y, w, launch_h))
-	_center("FIRST TO 3 POINTS WINS", Vector2(x + w / 2, rect.end.y - 15.0), 8, MUTED, PIXEL)
+	_center("WIN 3 LEVELS TO TAKE THE MATCH", Vector2(x + w / 2, rect.end.y - 15.0), 8, MUTED, PIXEL)
 
 func _launch_button(rect: Rect2) -> void:
 	buttons["play"] = rect
@@ -255,12 +255,12 @@ func _match(left: float, width: float) -> void:
 	var score_size := 21 if portrait else 27
 	var pink_at := Vector2(x + nav_width + score_inset, y + 25)
 	var rival_at := Vector2(right - nav_width - score_inset, y + 25)
-	_label("PINK", pink_at, score_size, PINK, DISPLAY)
-	_score_cells(pink_at + Vector2(0, 8), duel.score[0], PINK)
+	_label("PINK  %d" % duel.score[0], pink_at, score_size, PINK, DISPLAY)
+	_health_hearts(pink_at + Vector2(0, 7), duel.hearts[0], PINK)
 	_center(Arena.DISTRICTS[duel.district][0], Vector2(center_x, y + 21), 20 if portrait else 23, CREAM, DISPLAY)
-	_center("R%02d   WIND %s %02d" % [duel.round_number, wind_arrow, absi(int(duel.wind))], Vector2(center_x, y + 38), 7 if portrait else 9, GOLD, PIXEL)
-	_right(rival, rival_at, score_size, CYAN, DISPLAY)
-	_score_cells(rival_at + Vector2(-45, 8), duel.score[1], CYAN)
+	_center("L%02d   WIND %s %02d" % [duel.round_number, wind_arrow, absi(int(duel.wind))], Vector2(center_x, y + 38), 7 if portrait else 9, GOLD, PIXEL)
+	_right("%d  %s" % [duel.score[1], rival], rival_at, score_size, CYAN, DISPLAY)
+	_health_hearts(rival_at + Vector2(-44, 7), duel.hearts[1], CYAN)
 	_button("help", Rect2(right - nav_width, y, nav_width, 48), "HELP", PANEL, CREAM, 18)
 
 	draw_texture_rect(feed.get_texture(), battlefield, false)
@@ -278,7 +278,7 @@ func _match(left: float, width: float) -> void:
 	var status_baseline := status_y + (26.0 if not upgrade.is_empty() else 33.0)
 	_label(status, Vector2(x + 13, status_baseline), 24, PINK if duel.turn == 0 else CYAN, DISPLAY)
 	if duel.can_aim():
-		var hint := "RELEASE TO THROW" if not arena.pull.is_zero_approx() else "PULL BACK THE BANANA"
+		var hint := "RELEASE TO THROW" if not arena.pull.is_zero_approx() else "DRAG ANYWHERE TO AIM"
 		_center(hint, Vector2(center_x, status_y + (68.0 if portrait else 33.0)), 22, GOLD, DISPLAY)
 	if not upgrade.is_empty() and not status.ends_with("LOADED!"):
 		_label(upgrade + " LOADED", Vector2(x + 13, status_y + 43), 8, GOLD, PIXEL)
@@ -295,16 +295,20 @@ func _match(left: float, width: float) -> void:
 		var card := Rect2(battlefield.get_center() - Vector2(card_w / 2.0, 71), Vector2(card_w, 142))
 		_panel(card, INK)
 		draw_rect(Rect2(card.position.x, card.position.y, card_w, 3), GOLD)
-		_center(duel.message, card.position + Vector2(card_w / 2.0, 57), 43, GOLD, DISPLAY)
-		_button("next", Rect2(card.position.x + 16, card.end.y - 61, card_w - 32, 46), "PLAY AGAIN" if duel.phase == "match" else "NEXT ROUND", PINK, INK, 23)
+		_center(duel.message, card.position + Vector2(card_w / 2.0, 57), 34 if portrait else 43, GOLD, DISPLAY)
+		_button("next", Rect2(card.position.x + 16, card.end.y - 61, card_w - 32, 46), "PLAY AGAIN" if duel.phase == "match" else "NEXT LEVEL", PINK, INK, 23)
 
-func _score_cells(at: Vector2, score: int, color: Color) -> void:
-	for i in Duel.WIN_SCORE:
-		var cell := Rect2(at + Vector2(i * 16, 0), Vector2(13, 8))
-		draw_rect(cell, INK)
-		draw_rect(Rect2(cell.position + Vector2(1, 1), Vector2(11, 6)), color if i < score else LINE)
-		if i < score:
-			draw_rect(Rect2(cell.position + Vector2(2, 1), Vector2(9, 2)), color.lightened(0.47))
+func _health_hearts(at: Vector2, hearts: int, color: Color) -> void:
+	for i in Duel.MAX_HEARTS:
+		var pixel := at + Vector2(i * 16, 0)
+		var fill := color if i < hearts else LINE
+		draw_rect(Rect2(pixel + Vector2(1, 0), Vector2(4, 2)), fill)
+		draw_rect(Rect2(pixel + Vector2(7, 0), Vector2(4, 2)), fill)
+		draw_rect(Rect2(pixel + Vector2(0, 2), Vector2(12, 3)), fill)
+		draw_rect(Rect2(pixel + Vector2(2, 5), Vector2(8, 2)), fill)
+		draw_rect(Rect2(pixel + Vector2(4, 7), Vector2(4, 2)), fill)
+		if i < hearts:
+			draw_rect(Rect2(pixel + Vector2(2, 2), Vector2(2, 2)), color.lightened(0.6))
 
 func _overlay() -> void:
 	buttons.clear()
@@ -321,11 +325,11 @@ func _overlay() -> void:
 	_label(title, Vector2(x, y + 54), 36, CREAM, DISPLAY)
 	_button("dismiss", Rect2(rect.end.x - 61, y + 17, 43, 40), "×", INK, CREAM, 25)
 	if dialog == "help":
-		_help_line("01", "PULL BACK & RELEASE", "Grab the banana. Pull back and down, then release.", x, y + 101, CYAN)
+		_help_line("01", "PULL BACK & RELEASE", "Drag anywhere. Pull back and down, then release.", x, y + 101, CYAN)
 		_label("Keyboard: aim with the arrow keys, then press Space.", Vector2(x + 33, y + 144), 17, MUTED)
 		_help_line("02", "COLLECT UPGRADES", "×2 gates split shots. M is Mega. C is Cluster.", x, y + 193, PINK)
 		_help_line("03", "LOB OVER COVER", "Arc shots over obstacles or blast a gap through them.", x, y + 262, GOLD)
-		_label("Hit your rival three times to win.", Vector2(x + 33, y + 305), 17, MUTED)
+		_label("Three hits win a level. Three levels win the match.", Vector2(x + 33, y + 305), 16, MUTED)
 		_button("close", Rect2(x, rect.end.y - 59, width - 40, 43), "GOT IT", GOLD, INK, 22)
 	elif dialog == "leave":
 		_label("This match’s score will be cleared.", Vector2(x, y + 99), 20, MUTED)
@@ -439,26 +443,21 @@ func _key(code: Key) -> void:
 
 func _press(at: Vector2) -> void:
 	pointer = at
-	if dialog.is_empty() and page == "duel" and duel.can_aim():
-		for key in sliders:
-			if sliders[key].has_point(at):
-				drag = key
-				_move(at)
-				return
-		if battlefield.has_point(at):
-			var launcher := battlefield.position + arena.to_view(duel.muzzle()) / arena.view_size * battlefield.size
-			var player := battlefield.position + arena.to_view(duel.player_center(duel.turn)) / arena.view_size * battlefield.size
-			var radius := maxf(31.0 / ui_scale, battlefield.size.x * 0.05)
-			if at.distance_to(launcher) <= radius or at.distance_to(player) <= radius:
-				drag = "sling"
-				drag_start = at
-				stored_aim = Vector2(duel.angle, duel.power)
-				arena.holding = true
-				return
 	for key in buttons:
 		if buttons[key].has_point(at):
 			drag = "button:" + key
 			return
+	if page != "duel" or not dialog.is_empty() or not duel.can_aim() or not battlefield.has_area():
+		return
+	for key in sliders:
+		if sliders[key].has_point(at):
+			drag = key
+			_move(at)
+			return
+	drag = "sling"
+	drag_start = at
+	stored_aim = Vector2(duel.angle, duel.power)
+	arena.holding = true
 
 func _release(at: Vector2) -> void:
 	_move(at)

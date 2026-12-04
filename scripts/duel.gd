@@ -8,7 +8,8 @@ const SIZE := Vector2(1000, 456)
 const TILE := 12
 const STEP := 1.0 / 120.0
 const GRAVITY := 425.0
-const WIN_SCORE := 3
+const LEVELS_TO_WIN := 3
+const MAX_HEARTS := 3
 const MAX_POWER := 100.0
 const MIN_POWER := 20.0
 const MIN_ANGLE := 15.0
@@ -59,7 +60,9 @@ var gates: Array[Vector2] = []
 var upgrades: Array[Dictionary] = []
 var projectiles: Array[Dictionary] = []
 var score := [0, 0]
+var hearts := [MAX_HEARTS, MAX_HEARTS]
 var point_winner := -1
+var hits_this_throw := 0
 var loaded := ["", ""]
 var turn := 0
 var round_number := 1
@@ -98,7 +101,9 @@ func new_round() -> void:
 	upgrades.clear()
 	projectiles.clear()
 	loaded = ["", ""]
+	hearts = [MAX_HEARTS, MAX_HEARTS]
 	point_winner = -1
+	hits_this_throw = 0
 	accumulator = 0.0
 	slow = 0.0
 	message = ""
@@ -209,6 +214,7 @@ func _collapse_roofs() -> void:
 func throw() -> void:
 	if phase != "aim":
 		return
+	hits_this_throw = 0
 	var kind: String = loaded[turn]
 	loaded[turn] = ""
 	phase = "flight"
@@ -307,12 +313,7 @@ func _step() -> void:
 			for i in players.size():
 				if hit == -1 and player_center(i).distance_to(at) < radius + 12:
 					hit = i
-			if hit != -1:
-				point_winner = 1 - hit
-				score[point_winner] += 1
-				phase = "match" if score[point_winner] >= WIN_SCORE else "round"
-				message = ("PINK" if hit == 1 else ("CPU" if solo else "CYAN")) + (" WINS!" if phase == "match" else " SCORES!")
-				_zoom(at, 0.7)
+			if hit != -1 and _record_hit(hit, at):
 				projectiles.clear()
 				return
 			continue
@@ -350,6 +351,28 @@ func _step() -> void:
 	if projectiles.is_empty():
 		phase = "settle"
 		countdown = 0.65
+
+func _record_hit(victim: int, at: Vector2) -> bool:
+	var mask := 1 << victim
+	if (hits_this_throw & mask) != 0:
+		return false
+	hits_this_throw |= mask
+	hearts[victim] -= 1
+	if hearts[victim] > 0:
+		message = "%s HIT! %d LEFT" % [_fighter_name(victim), hearts[victim]]
+		_zoom(at, 0.52)
+		return false
+	point_winner = 1 - victim
+	score[point_winner] += 1
+	phase = "match" if score[point_winner] >= LEVELS_TO_WIN else "round"
+	message = _fighter_name(point_winner) + (" WINS!" if phase == "match" else " WINS THE LEVEL!")
+	_zoom(at, 0.7)
+	return true
+
+func _fighter_name(fighter: int) -> String:
+	if fighter == 0:
+		return "PINK"
+	return "CPU" if solo else "CYAN"
 
 func _zoom(at: Vector2, duration: float) -> void:
 	if slow_motion:

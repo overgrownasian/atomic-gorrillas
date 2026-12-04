@@ -21,7 +21,9 @@ func _initialize() -> void:
 				assert(aim.x > 31.0 and _reaches_target(sim, aim.x, aim.y, target),
 					"No playable lob in district %d from side %d with wind %.0f" % [district, side, wind])
 	_test_destructible_cover(sim)
+	_test_three_hit_levels(sim)
 	print("All four districts block shallow shots and allow lobs from both sides at every tested wind.")
+	print("Three-hit levels, split-shot damage limits, and match progression passed.")
 	quit()
 
 func _reaches_target(sim: Duel, degrees: float, force: float, target: Vector2) -> bool:
@@ -51,3 +53,33 @@ func _test_destructible_cover(sim: Duel) -> void:
 		sim.projectiles.assign([sim._banana(roof.get_center(), Vector2.ZERO, 0, mega)])
 		sim._step()
 	assert(burst.all(func(emitted: bool) -> bool: return emitted), "Normal and Mega impacts must emit a burst")
+
+func _test_three_hit_levels(sim: Duel) -> void:
+	sim.start(false, 1)
+	assert(sim.hearts == [3, 3])
+	_impact_throw(sim, [1, 1, 0])
+	assert(sim.hearts == [2, 2], "A throw can take at most one heart from each gorilla")
+	assert(sim.phase == "settle" and sim.score == [0, 0])
+	var crater_count := sim.holes.size()
+	_impact_throw(sim, [1])
+	assert(sim.hearts == [2, 1] and sim.phase == "settle")
+	assert(crater_count > 0 and sim.holes.size() >= crater_count, "Damage must persist between hits")
+	_impact_throw(sim, [1])
+	assert(sim.hearts == [2, 0] and sim.phase == "round" and sim.score == [1, 0])
+	sim.round_number += 1
+	sim.new_round()
+	assert(sim.hearts == [3, 3] and sim.score == [1, 0] and sim.holes.is_empty())
+	sim.score[0] = Duel.LEVELS_TO_WIN - 1
+	sim.hearts[1] = 1
+	_impact_throw(sim, [1])
+	assert(sim.phase == "match" and sim.score[0] == Duel.LEVELS_TO_WIN)
+
+func _impact_throw(sim: Duel, victims: Array[int]) -> void:
+	sim.begin_turn()
+	sim.throw()
+	sim.projectiles.clear()
+	for victim in victims:
+		var banana := sim._banana(sim.player_center(victim), Vector2.ZERO, 0, false)
+		banana.age = 0.3
+		sim.projectiles.append(banana)
+	sim._step()
