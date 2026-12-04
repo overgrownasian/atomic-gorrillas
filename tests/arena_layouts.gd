@@ -25,9 +25,11 @@ func _initialize() -> void:
 	_test_three_hit_levels(sim)
 	_test_falling(sim)
 	_test_bullet_time(sim)
+	_test_match_formats(sim)
 	print("All four districts block shallow shots and allow lobs from both sides at every tested wind.")
 	print("Three-hit levels, damage per banana, and match progression passed.")
 	print("Landing, ring-outs, and bullet-time framing passed.")
+	print("Solo Game Over and local best-of-five passed.")
 	quit()
 
 func _reaches_target(sim: Duel, degrees: float, force: float, target: Vector2) -> bool:
@@ -168,3 +170,32 @@ func _shot_from(sim: Duel, at: Vector2, velocity: Vector2) -> void:
 	sim.projectiles.assign([sim._banana(at, velocity, 0, false)])
 	sim.projectiles[0].age = 0.3
 	sim._step()
+
+func _test_match_formats(sim: Duel) -> void:
+	sim.start(true, 1)
+	sim.turn = 1
+	_impact_throw(sim, [0, 0, 0], "CLUSTER")
+	assert(sim.solo_lost() and sim.score == [0, 1], "A CPU level win ends the solo run")
+
+	sim.start(true, 1)
+	for i in Duel.LEVELS_TO_WIN:
+		_impact_throw(sim, [1, 1, 1], "CLUSTER")
+		assert(not sim.solo_lost())
+		if i < Duel.LEVELS_TO_WIN - 1:
+			assert(sim.phase == "round")
+			sim.round_number += 1
+			sim.new_round()
+	assert(sim.phase == "match" and sim.score == [Duel.LEVELS_TO_WIN, 0])
+
+	sim.start(false, 1)
+	var victims := [1, 0, 0, 1, 0]
+	assert(victims.size() == Duel.BEST_OF_LEVELS)
+	for i in victims.size():
+		var victim: int = victims[i]
+		_impact_throw(sim, [victim, victim, victim], "CLUSTER")
+		assert(not sim.solo_lost())
+		if i < victims.size() - 1:
+			assert(sim.phase == "round")
+			sim.round_number += 1
+			sim.new_round()
+	assert(sim.phase == "match" and sim.round_number == 5 and sim.score == [2, 3])

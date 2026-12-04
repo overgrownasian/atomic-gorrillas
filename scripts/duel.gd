@@ -15,6 +15,7 @@ const FOOT_OFFSETS := [-15.0, 0.0, 15.0]
 const CLOSE_SHOT_RADIUS := 112.0
 const CLOSE_SHOT_TIME := 0.74
 const LEVELS_TO_WIN := 3
+const BEST_OF_LEVELS := LEVELS_TO_WIN * 2 - 1
 const MAX_HEARTS := 3
 const MAX_POWER := 100.0
 const MIN_POWER := 20.0
@@ -149,6 +150,9 @@ func is_cpu() -> bool:
 
 func can_aim() -> bool:
 	return phase == "aim" and not is_cpu()
+
+func solo_lost() -> bool:
+	return solo and phase == "match" and point_winner == 1
 
 func player_center(i: int) -> Vector2:
 	return players[i] - Vector2(0, 32)
@@ -422,7 +426,7 @@ func _record_hit(victim: int) -> bool:
 func _finish_level(winner: int) -> void:
 	point_winner = winner
 	score[winner] += 1
-	phase = "match" if score[winner] >= LEVELS_TO_WIN else "round"
+	phase = "match" if (solo and winner == 1) or score[winner] >= LEVELS_TO_WIN else "round"
 	message = fighter_name(winner) + (" WINS!" if phase == "match" else " WINS THE LEVEL!")
 	projectiles.clear()
 
