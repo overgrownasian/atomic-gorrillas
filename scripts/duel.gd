@@ -35,7 +35,7 @@ const BREACH_GATE_LANES := [Rect2i(260, 72, 62, 158), Rect2i(660, 72, 69, 158)]
 const BREACH_CRATE_LANES := [Rect2i(380, 55, 40, 76), Rect2i(540, 50, 61, 55)]
 const GATE_CLEARANCE := Rect2(-27, -54, 54, 108)
 const CRATE_CLEARANCE := Rect2(-28, -30, 56, 74)
-const UPDRAFT_LIFT := 335.0
+const UPDRAFT_LIFT := 575.0
 
 enum Upgrade { MEGA = 1, CLUSTER = 2 }
 
@@ -45,7 +45,8 @@ const LAYOUTS := [
 		"rows": [34, 29, 36, 24, 21, 26, 35, 25, 32],
 		"cuts": {2: Vector2i(0, 2), 6: Vector2i(1, 2)},
 		"props": [[3, 1, 5, 10, "stack"], [4, 0, 6, 6, "stack"]],
-		"updraft": Rect2(336, -SIZE.y, 72, SIZE.y + 168)
+		"updraft": Rect2(324, -SIZE.y, 180, SIZE.y + 168),
+		"crate_lanes": [CRATE_LANES[0], Rect2i(510, 126, 113, 108)]
 	},
 	{
 		"rows": [31, 24, 28, 20, 27, 22, 28, 30, 35],
@@ -222,7 +223,7 @@ func _spawn_air_items() -> void:
 	upgrades.clear()
 	var divided := breach_wall.has_area()
 	var gate_lanes := BREACH_GATE_LANES if divided else GATE_LANES
-	var crate_lanes := BREACH_CRATE_LANES if divided else CRATE_LANES
+	var crate_lanes: Array = LAYOUTS[district].get("crate_lanes", BREACH_CRATE_LANES if divided else CRATE_LANES)
 	for i in gate_lanes.size():
 		var at := _pick_air_spawn(gate_lanes[i], GATE_CLEARANCE, i if divided else -1)
 		if at != Vector2.ZERO:
@@ -425,7 +426,7 @@ func throw() -> void:
 
 func _banana(at: Vector2, speed: Vector2, used: int, mega: bool) -> Dictionary:
 	return {"at": at, "speed": speed, "gates": used, "mega": mega,
-		"age": 0.0, "trail": PackedVector2Array([at]), "close": false}
+		"age": 0.0, "trail": PackedVector2Array([at]), "close": false, "in_updraft": false}
 
 # Derive launch candidates from flight times and favor arcs with clearance.
 func clear_aim(target: Vector2, fighter := -1, any_clear_arc := false) -> Vector2:
@@ -559,11 +560,13 @@ func _step() -> void:
 		var speed: Vector2 = banana.speed
 		var acceleration := Vector2(wind, GRAVITY)
 		var vent := _vent_exposure(previous.x, speed.x, STEP)
+		var entering_updraft: bool = vent.x > 0.0 and not banana.in_updraft
 		var at := previous + speed * STEP + acceleration * (0.5 * STEP * STEP)
 		at.y -= UPDRAFT_LIFT * vent.y
 		banana.at = at
 		banana.speed = speed + acceleration * STEP - Vector2(0.0, UPDRAFT_LIFT * vent.x)
 		banana.age += STEP
+		banana.in_updraft = vent.x > 0.0
 
 		if at.x < -50 or at.x > SIZE.x + 50 or at.y > SIZE.y + 25 or banana.age > 8.0:
 			lost_at = at.clamp(Vector2(6, 6), SIZE - Vector2(6, 6))
@@ -591,6 +594,8 @@ func _step() -> void:
 				return
 			continue
 
+		if entering_updraft:
+			shot_event.emit("draft", at, 0)
 		for i in range(upgrades.size() - 1, -1, -1):
 			var pickup: Vector2 = upgrades[i].at
 			if at.distance_to(pickup) < 27.0:

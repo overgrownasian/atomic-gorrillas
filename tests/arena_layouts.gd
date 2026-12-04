@@ -316,22 +316,34 @@ func _test_terrain_tactics(sim: Duel) -> void:
 		sim.turn = side
 		sim.wind = 27.0 if side == 0 else -27.0
 		var vent := sim.updraft
-		var seconds := 155 * Duel.STEP
+		var target := sim.player_center(1 - side)
+		var vent_aim := sim.clear_aim(target)
+		assert(vent_aim != Vector2.ZERO and _reaches_target(sim, vent_aim.x, vent_aim.y, target))
+		var ticks := 155 if side == 0 else 184
+		var seconds := ticks * Duel.STEP
 		var with_lift := sim.trajectory(56.0, 85.0, seconds)
 		sim.updraft = Rect2()
 		var without_lift := sim.trajectory(56.0, 85.0, seconds)
-		assert(with_lift.y < without_lift.y - 4.0, "The steam chute should lift shots from either side")
+		assert(with_lift.y < without_lift.y - 85.0, "The steam chute must visibly lift shots from either side")
+		assert(not _reaches_target(sim, vent_aim.x, vent_aim.y, target), "The updraft should open a distinct shot")
 		sim.updraft = vent
 		sim.gates.clear()
 		sim.upgrades.clear()
 		sim.terrain.clear()
 		sim.angle = 56.0
 		sim.power = 85.0
+		var draft_entries := [0]
+		var count_entries := func(kind: String, _at: Vector2, _count: int) -> void:
+			if kind == "draft":
+				draft_entries[0] += 1
+		sim.shot_event.connect(count_entries)
 		sim.throw()
-		for tick in 155:
+		for tick in ticks:
 			sim._step()
+		sim.shot_event.disconnect(count_entries)
 		var actual: Vector2 = sim.projectiles[0].at
 		assert(actual.distance_to(with_lift) < 0.02, "The prediction must match an actual shot through the updraft")
+		assert(draft_entries[0] == 1 and not sim.projectiles[0].in_updraft, "A pass should cue once as the banana enters")
 
 func _fire_aimed(sim: Duel, aim: Vector2) -> void:
 	sim.begin_turn()

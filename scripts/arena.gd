@@ -15,11 +15,13 @@ const INK := Color("#120d1d")
 const PINK := Color("#ff318e")
 const CYAN := Color("#54efeb")
 const GOLD := Color("#ffda45")
+const DRAFT := Color("#c5ff74")
 const CREAM := Color("#fff3dc")
 const PEEL := Color("#ffa442")
 const JAM := Color("#bc316f")
 const CLOUD_LIFE := 1.15
 const OUTCOME_LIFE := 1.35
+const DRAFT_OUTCOME_LIFE := 0.92
 const TRAIL_SPACING := 12.0
 const CLOSE_UP_ZOOM := 2.35
 const CLOUD_SHAPE := [
@@ -81,7 +83,7 @@ func _process(delta: float) -> void:
 			effects.remove_at(i)
 	for i in range(outcomes.size() - 1, -1, -1):
 		outcomes[i].age += animation_step
-		if outcomes[i].age >= OUTCOME_LIFE:
+		if outcomes[i].age >= outcomes[i].life:
 			outcomes.remove_at(i)
 	if tracking_side >= 0:
 		_record_path_point(tracked_banana.at)
@@ -155,6 +157,9 @@ func _on_shot_event(kind: String, at: Vector2, count: int) -> void:
 		"split":
 			label = "×2 SPLIT"
 			color = CYAN
+		"draft":
+			label = "LIFT!"
+			color = DRAFT
 		"pickup":
 			label = "MEGA ACTIVE" if count == Duel.Upgrade.MEGA else "CLUSTER ACTIVE"
 			color = GOLD if count == Duel.Upgrade.MEGA else PINK
@@ -171,6 +176,8 @@ func _on_shot_event(kind: String, at: Vector2, count: int) -> void:
 			return
 	var lane := 0
 	for outcome in outcomes:
+		if kind == "draft" and outcome.kind == kind:
+			return
 		if outcome.at.distance_to(at) > 105.0:
 			continue
 		if outcome.kind == kind and kind in ["blocked", "split", "lost"]:
@@ -178,7 +185,8 @@ func _on_shot_event(kind: String, at: Vector2, count: int) -> void:
 		lane = maxi(lane, outcome.lane + 1)
 	if outcomes.size() >= 7:
 		outcomes.pop_front()
-	outcomes.append({"at": at, "label": label, "color": color, "age": 0.0, "kind": kind, "lane": lane})
+	var life := DRAFT_OUTCOME_LIFE if kind == "draft" else OUTCOME_LIFE
+	outcomes.append({"at": at, "label": label, "color": color, "age": 0.0, "life": life, "kind": kind, "lane": lane})
 
 func _on_collapse(cells: Array[Vector2i]) -> void:
 	for cell in cells:
@@ -250,22 +258,38 @@ func _draw_updraft() -> void:
 	var vent := duel.updraft
 	if not vent.has_area():
 		return
-	var glow := Color("#c5f67c")
+	var boost := 0.0
+	for banana in duel.projectiles:
+		if banana.get("in_updraft", false):
+			boost = 0.2
+			break
 	var center := vent.get_center().x
-	for i in 5:
-		var inset := i * 6.0
-		var column := Rect2(vent.position + Vector2(inset, 0), vent.size - Vector2(inset * 2.0, 0))
-		draw_rect(column, Color(glow, 0.024))
-	for i in 14:
-		var x := vent.position.x + vent.size.x * (0.22 + fmod(i * 0.31, 0.64))
-		var y := vent.end.y - fposmod(time * (43.0 + i % 3 * 18.0) + i * 24.5, vent.size.y)
+	draw_rect(vent, Color(DRAFT, 0.085 + boost * 0.25))
+	var core := vent.grow_individual(-vent.size.x * 0.20, 0.0, -vent.size.x * 0.20, 0.0)
+	draw_rect(core, Color(DRAFT, 0.05 + boost * 0.2))
+	var source := Vector2(center, vent.end.y - 5.0).round()
+	for i in 12:
+		var lane := 0.10 + fmod(i * 0.29, 0.79)
+		var x := vent.position.x + vent.size.x * lane
+		var speed := 153.0 + i % 4 * 34.0
+		var length := 12.0 + i % 3 * 9.0
+		var y := vent.end.y - fposmod(time * speed + i * 54.0, vent.size.y)
 		var at := Vector2(x, y).round()
-		var alpha := clampf((y - vent.position.y) / 55.0, 0.0, 1.0) * 0.7
-		var chevron := PackedVector2Array([at + Vector2(-6, 5), at, at + Vector2(6, 5)])
-		draw_polyline(chevron, Color(glow, alpha), 2.5)
-	var sign_at := Vector2(center, vent.end.y - 15).round()
-	draw_rect(Rect2(sign_at - Vector2(56, 17), Vector2(112, 22)), INK)
-	_center(PIXEL, "UPDRAFT", sign_at, 12, glow)
+		var alpha := clampf((y - vent.position.y) / 60.0, 0.0, 1.0) * (0.48 + boost)
+		var streak_top := maxf(vent.position.y, at.y - length)
+		draw_rect(Rect2(at.x, streak_top, 3.0, at.y - streak_top), Color(DRAFT, alpha))
+		if i % 2 == 0:
+			var tip := at - Vector2(0, 6.0)
+			if tip.y >= vent.position.y:
+				var chevron := PackedVector2Array([tip + Vector2(-8, 7), tip, tip + Vector2(8, 7)])
+				draw_polyline(chevron, Color(DRAFT, alpha + 0.10), 3.0)
+	var plate := Rect2(source - Vector2(62, 29), Vector2(124, 28))
+	draw_rect(plate, INK)
+	draw_rect(plate, Color(DRAFT, 0.82), false, 2.0)
+	_center(FONT, "UPDRAFT", source - Vector2(0, 8), 21, DRAFT)
+
+func _in_draft_column(x: float) -> bool:
+	return duel.updraft.has_area() and x >= duel.updraft.position.x and x < duel.updraft.end.x
 
 func _draw_breach_seam() -> void:
 	if duel.breach_stage >= 2 or not duel.breach_seam.has_area():
@@ -515,15 +539,26 @@ func _draw_guide() -> void:
 		if i % 3 == 0:
 			var major := i % 12 == 0
 			var side := 6.0 if major else 4.0
+			var lifted := _in_draft_column(at.x)
 			var color := GOLD if major else CREAM
+			if lifted:
+				color = DRAFT
+				side += 3.0
 			color.a = 1.0 - float(i) / (count * 3.0 + 12.0)
-			draw_rect(Rect2(at.round() - Vector2.ONE * side / 2.0, Vector2.ONE * side), color)
+			var point := at.round()
+			if lifted:
+				var arrow := PackedVector2Array([point + Vector2(-side, side * 0.45), point - Vector2(0, side * 0.55), point + Vector2(side, side * 0.45)])
+				draw_polyline(arrow, Color(INK, color.a), 5.0)
+				draw_polyline(arrow, color, 2.8)
+			else:
+				draw_rect(Rect2(point - Vector2.ONE * side / 2.0, Vector2.ONE * side), color)
 		previous = at
 
 func _draw_banana(banana: Dictionary) -> void:
 	var trail: PackedVector2Array = banana.trail
 	var at: Vector2 = banana.at
 	var shade := PINK if banana.mega else GOLD
+	var lifting: bool = banana.get("in_updraft", false)
 	if to_view(at).y < -9.0:
 		var tip := Vector2(at.x, -_camera_offset().y / camera_zoom + 9.0)
 		draw_colored_polygon(PackedVector2Array([tip, tip + Vector2(-7, 10), tip + Vector2(7, 10)]), shade)
@@ -531,8 +566,14 @@ func _draw_banana(banana: Dictionary) -> void:
 		var fade := float(i + 1) / trail.size()
 		var side := 4.0 + fade * 4.0
 		var center := trail[i].round()
+		var color := DRAFT if _in_draft_column(center.x) else shade
 		draw_rect(Rect2(center - Vector2.ONE * side * 0.75, Vector2.ONE * side * 1.5), Color(INK, fade * 0.57))
-		draw_rect(Rect2(center - Vector2.ONE * side * 0.5, Vector2.ONE * side), Color(shade, fade * 0.8))
+		draw_rect(Rect2(center - Vector2.ONE * side * 0.5, Vector2.ONE * side), Color(color, fade * 0.8))
+	if lifting:
+		draw_circle(at, 25.0, Color(DRAFT, 0.16), true)
+		for direction in [-1, 1]:
+			var edge := at + Vector2(22.0 * direction, 6.0)
+			draw_line(edge, edge + Vector2(0, -19.0), DRAFT, 3.0)
 	_draw_banana_shape(at, banana.age * 8.0, shade)
 
 func _draw_banana_shape(at: Vector2, rotation: float, shade: Color, size := 1.0) -> void:
@@ -560,7 +601,8 @@ func _draw_outcome(outcome: Dictionary) -> void:
 	var at := to_view(outcome.at)
 	var line: String = outcome.label
 	var color: Color = outcome.color
-	var alpha := 1.0 - smoothstep(OUTCOME_LIFE - 0.33, OUTCOME_LIFE, age)
+	var life: float = outcome.life
+	var alpha := 1.0 - smoothstep(life - 0.33, life, age)
 	var size := 31
 	var width := FONT.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	var margin := width * 0.5 + 14.0
